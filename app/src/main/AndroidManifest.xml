@@ -11,7 +11,6 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <!-- Actions (each one is also switchable inside K) -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
@@ -82,19 +81,10 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
-        <!-- Lets K control the app on screen: scroll, tap, type, go back -->
-        <service
-            android:name=".KAccessibilityService"
-            android:exported="true"
-            android:label="K assistant"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/k_accessibility" />
-        </service>
+        <!-- "Test Hey K" diagnostics -->
+        <activity
+            android:name=".WakeTestActivity"
+            android:exported="false" />
 
         <!-- Quick Settings tile -->
         <service

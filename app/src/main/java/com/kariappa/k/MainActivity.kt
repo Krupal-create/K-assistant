@@ -13,8 +13,6 @@ import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.biometric.BiometricManager
-import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -78,47 +76,28 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import androidx.fragment.app.FragmentActivity
+import androidx.activity.ComponentActivity
 import kotlinx.coroutines.launch
 
-/** K's home: face lock, setup, Voice ID, K's voice, permissions and AI key. */
-class MainActivity : FragmentActivity() {
+/** K's home: setup, "Hey K" test, K's voice, permissions and AI key. */
+class MainActivity : ComponentActivity() {
 
     private lateinit var prefs: KPrefs
     private lateinit var speaker: Speaker
     private var tick by mutableIntStateOf(0)
-    private var unlocked by mutableStateOf(false)
-    private var prompting = false
-    private var leftAt = 0L
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { tick++ }
-
-    private val authenticators =
-        BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = KPrefs(this)
         speaker = Speaker.shared(this)
         speaker.whenReady { tick += 1 }
-        unlocked = !prefs.faceLock
         enableEdgeToEdge()
         setContent {
             KTheme {
-                if (unlocked) HomeScreen() else LockScreen()
+                HomeScreen()
             }
         }
-    }
-
-    override fun onStart() {
-        super.onStart()
-        // Re-lock if K was in the background for more than 30 seconds.
-        if (prefs.faceLock && leftAt > 0 && SystemClock.elapsedRealtime() - leftAt > 30_000) unlocked = false
-        if (prefs.faceLock && !unlocked) authenticate { unlocked = true }
-    }
-
-    override fun onStop() {
-        super.onStop()
-        leftAt = SystemClock.elapsedRealtime()
     }
 
     override fun onResume() {
@@ -127,57 +106,6 @@ class MainActivity : FragmentActivity() {
         // Android 14+ only lets a mic service start while K is on screen, so (re)start it here.
         if (prefs.wakeEnabled && !WakeWordService.isRunning && granted(Manifest.permission.RECORD_AUDIO) && VoskModels.isReady(this)) {
             WakeWordService.start(this)
-        }
-    }
-
-    // ---------------- Face lock ----------------
-
-    private fun canAuthenticate() =
-        BiometricManager.from(this).canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
-
-    private fun authenticate(onOk: () -> Unit) {
-        if (prompting) return
-        if (!canAuthenticate()) {
-            toast("Set up Face unlock (or a screen lock) in your phone's Settings first.")
-            return
-        }
-        prompting = true
-        val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                prompting = false
-                onOk()
-            }
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                prompting = false
-            }
-        })
-        prompt.authenticate(
-            BiometricPrompt.PromptInfo.Builder()
-                .setTitle("Unlock K")
-                .setSubtitle("Look at your phone")
-                .setAllowedAuthenticators(authenticators)
-                .build()
-        )
-    }
-
-    @Composable
-    private fun LockScreen() {
-        Column(
-            Modifier.fillMaxSize().background(Black).windowInsetsPadding(WindowInsets.safeDrawing).padding(32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Image(painterResource(R.drawable.k_logo), contentDescription = "K", modifier = Modifier.size(110.dp))
-            Spacer(Modifier.height(28.dp))
-            Text("K is locked", color = White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-            Text("Unlock with your face", color = Muted, modifier = Modifier.padding(top = 6.dp))
-            Spacer(Modifier.height(32.dp))
-            Button(
-                onClick = { authenticate { unlocked = true } },
-                colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = White),
-                shape = RoundedCornerShape(50),
-                modifier = Modifier.height(52.dp),
-            ) { Text("Unlock", fontWeight = FontWeight.Bold, fontSize = 17.sp) }
         }
     }
 
@@ -202,10 +130,8 @@ class MainActivity : FragmentActivity() {
         val battery: Boolean,
         val modelReady: Boolean,
         val wake: Boolean,
-        val accessibility: Boolean,
         val fullScreen: Boolean,
-        val bubble: Boolean,
-        val faceLock: Boolean,
+        val xiaomi: Boolean,
         val voices: List<String>,
         val currentVoice: String,
         val allowed: Map<Capability, Boolean>,
@@ -219,11 +145,9 @@ class MainActivity : FragmentActivity() {
         battery = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
         modelReady = VoskModels.isReady(this),
         wake = prefs.wakeEnabled,
-        accessibility = ScreenControl.enabled,
         fullScreen = Build.VERSION.SDK_INT < 34 ||
             getSystemService(android.app.NotificationManager::class.java).canUseFullScreenIntent(),
-        bubble = prefs.bubble,
-        faceLock = prefs.faceLock,
+        xiaomi = Build.MANUFACTURER.lowercase().let { it.contains("xiaomi") || it.contains("redmi") || it.contains("poco") },
         voices = speaker.englishVoices().map { it.name },
         currentVoice = speaker.currentVoiceName(),
         allowed = Capability.entries.associateWith { prefs.isAllowed(it) },
@@ -270,6 +194,15 @@ class MainActivity : FragmentActivity() {
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = White),
             ) { Text("Talk to K", fontWeight = FontWeight.Bold, fontSize = 17.sp) }
+            Spacer(Modifier.height(10.dp))
+            androidx.compose.material3.OutlinedButton(
+                onClick = { startActivity(Intent(this@MainActivity, WakeTestActivity::class.java)) },
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = RoundedCornerShape(50),
+            ) { Text("Test “Hey K”", color = White, fontWeight = FontWeight.SemiBold) }
+            WakeWordService.lastError?.let {
+                Text("Listener problem: $it", color = Orange, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+            }
 
             // ---- Setup ----
             Section("Set up") {
@@ -313,12 +246,21 @@ class MainActivity : FragmentActivity() {
                 SetupRow("No battery restrictions", "Stops Android from killing the listener", s.battery, "Open") {
                     open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                 }
-                Divider()
-                SetupRow(
-                    "Control apps (Accessibility)",
-                    "Lets K scroll, tap and type inside apps. If it's greyed out: App info → ⋮ → Allow restricted settings",
-                    s.accessibility, "Open",
-                ) { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                if (s.xiaomi) {
+                    Divider()
+                    SetupRow(
+                        "Xiaomi / Redmi / POCO pop-ups",
+                        "Turn on: Display pop-up windows while running in background, Show on lock screen, and Autostart",
+                        null, "Open",
+                    ) {
+                        val miui = Intent("miui.intent.action.APP_PERM_EDITOR")
+                            .setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity")
+                            .putExtra("extra_pkgname", packageName)
+                        try { startActivity(miui) } catch (e: Exception) {
+                            open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                        }
+                    }
+                }
                 if (Build.VERSION.SDK_INT >= 34) {
                     Divider()
                     SetupRow("Show on lock screen", "Lets “Hey K” wake the screen and open K while locked", s.fullScreen, "Open") {
@@ -334,7 +276,7 @@ class MainActivity : FragmentActivity() {
                     subtitle = when {
                         !s.mic -> "Allow the microphone first"
                         !s.modelReady -> "Download the voice models first"
-                        else -> "Always on and offline. After you use K, it stays active for 10 minutes: just speak, no “Hey K” needed. The notification shows what K heard."
+                        else -> "Always on and offline. The notification shows what K heard."
                     },
                     checked = s.wake,
                     enabled = s.mic && s.modelReady,
@@ -343,13 +285,6 @@ class MainActivity : FragmentActivity() {
                     if (on) WakeWordService.start(this@MainActivity) else WakeWordService.stop(this@MainActivity)
                     tick++
                 }
-                Divider()
-                ToggleRow(
-                    "Floating K button",
-                    if (s.overlay) "Tap it to talk, long-press to open K, drag to move" else "Allow “Display over other apps” first",
-                    s.bubble,
-                    enabled = s.overlay,
-                ) { prefs.bubble = it; WakeWordService.refresh(this@MainActivity); tick++ }
             }
 
             // ---- K's voice ----
@@ -383,21 +318,6 @@ class MainActivity : FragmentActivity() {
                 )
             }
 
-            // ---- Security ----
-            Section("Security") {
-                ToggleRow(
-                    "Face lock",
-                    "Ask for your face (or screen lock) when opening K",
-                    s.faceLock,
-                ) { on ->
-                    if (on) {
-                        authenticate { prefs.faceLock = true; tick++ }
-                    } else {
-                        authenticate { prefs.faceLock = false; tick++ }
-                    }
-                }
-            }
-
             // ---- Permissions ----
             Section("What K is allowed to do") {
                 Capability.entries.forEachIndexed { i, cap ->
@@ -421,7 +341,7 @@ class MainActivity : FragmentActivity() {
             // ---- AI ----
             Section("AI brain (Groq)") {
                 Text(
-                    "Questions and anything K doesn't know go to Groq's free AI. K remembers the conversation, so you can ask follow-ups. Your switches above still decide what K may do.",
+                    "Questions and anything K doesn't know go to Groq's free AI. Your switches above still decide what K may do.",
                     style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(vertical = 8.dp),
                 )
                 OutlinedTextField(
@@ -458,10 +378,8 @@ class MainActivity : FragmentActivity() {
                 listOf(
                     "Hey K… call Amma",
                     "Message Ravi saying I'll be late",
-                    "Open YouTube… search Arijit songs… scroll down… tap the first video",
-                    "Open Instagram… next reel… go back",
-                    "Type good morning… tap Send",
-                    "Pause / play / next song",
+                    "Open Instagram",
+                    "Play lo-fi music on YouTube",
                     "Turn on the torch",
                     "Wake me up at 6:30 am",
                     "Navigate to Madikeri",

@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">K</string>
-    <string name="a11y_description">Lets K carry out your voice commands inside apps: scroll, tap buttons, type text, search and go back. K only acts when you ask it to.</string>
 </resources>

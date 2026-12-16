@@ -1,5 +1,6 @@
 package com.kariappa.k
 
+import android.Manifest
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,6 +9,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -34,14 +36,11 @@ import org.vosk.android.RecognitionListener
 import org.vosk.android.SpeechService
 
 /**
- * Always-on, offline listener (Vosk) in a foreground service. Two modes:
+ * Listens for "Hey K" / "Hi K" fully offline (Vosk), in a foreground service.
+ * When it hears it, it frees the mic and opens [AssistantActivity] (the popup),
+ * which does the real speech-to-text with Google's recognizer.
  *
- *  • WAKE mode   – only listens for "Hey K" / "Hi K".
- *  • ACTIVE mode – for 10 minutes after you last used K, no "Hey K" needed:
- *                  anything that sounds like a command is carried out, including
- *                  commands inside the app on screen ("scroll down", "tap Subscribe").
- * Also shows the floating K button.
- *                  10 minutes of silence → back to WAKE mode.
+ * The notification shows what the detector heard, to make problems easy to spot.
  */
 class WakeWordService : Service(), RecognitionListener {
 
@@ -51,22 +50,21 @@ class WakeWordService : Service(), RecognitionListener {
         private const val ALERT_CHANNEL_ID = "k_alert"
         private const val NOTIF_ID = 1
         const val ALERT_ID = 2
-        const val ACTIVE_WINDOW_MS = 10 * 60 * 1000L
 
         private const val ACTION_STOP = "com.kariappa.k.STOP"
         private const val ACTION_PAUSE = "com.kariappa.k.PAUSE"
         private const val ACTION_RESUME = "com.kariappa.k.RESUME"
-        private const val ACTION_REFRESH = "com.kariappa.k.REFRESH"
 
-        /**
-         * Ways the detector may hear "Hey K". Words missing from the model's
-         * vocabulary are skipped by Vosk, so listing extra spellings is safe.
-         */
-        const val GRAMMAR = """["hey kay", "hey k", "hey key", "hey kaye", "hey cay", "hi kay", "hi k", "hi key", "hi kaye", "okay kay", "ok kay", "okay k", "[unk]"]"""
+        /** Phrases the detector listens for. Words the model doesn't know are skipped safely. */
+        const val GRAMMAR = """["hey k", "hey kay", "hey key", "hey cay", "hey okay", "hi k", "hi kay", "hi key", "hi okay", "okay k", "okay kay", "[unk]"]"""
 
         @Volatile
         var isRunning = false
             private set
+
+        /** Last problem, shown in K's settings. */
+        @Volatile
+        var lastError: String? = null
 
         fun start(ctx: Context) {
             ContextCompat.startForegroundService(ctx, Intent(ctx, WakeWordService::class.java))
@@ -76,21 +74,13 @@ class WakeWordService : Service(), RecognitionListener {
             ctx.stopService(Intent(ctx, WakeWordService::class.java))
         }
 
-        /** Release the mic (K's screen is about to listen with Google's recognizer). */
+        /** Release the mic (K's popup or the test screen is about to use it). */
         fun pause(ctx: Context) {
             if (isRunning) runCatching {
                 ctx.startService(Intent(ctx, WakeWordService::class.java).setAction(ACTION_PAUSE))
             }
         }
 
-        /** Settings changed (e.g. floating button on/off). */
-        fun refresh(ctx: Context) {
-            if (isRunning) runCatching {
-                ctx.startService(Intent(ctx, WakeWordService::class.java).setAction(ACTION_REFRESH))
-            }
-        }
-
-        /** K's screen closed: listen again, in ACTIVE mode for the next 10 minutes. */
         fun resume(ctx: Context) {
             if (isRunning) runCatching {
                 ctx.startService(Intent(ctx, WakeWordService::class.java).setAction(ACTION_RESUME))
@@ -100,26 +90,20 @@ class WakeWordService : Service(), RecognitionListener {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var model: Model? = null
-    private var bubble: FloatingBubble? = null
-    private var wakeLock: PowerManager.WakeLock? = null
     private var recognizer: Recognizer? = null
     private var speech: SpeechService? = null
-    private var activeMic = false          // is the current recognizer in ACTIVE (full vocabulary) mode?
     private var paused = false
     private var loading = false
     private var lastTrigger = 0L
-    private var activeUntil = 0L
     private var watchdog: Job? = null
-    private var activeTimer: Job? = null
     private var noteReset: Job? = null
-
-    private val isActive get() = SystemClock.elapsedRealtime() < activeUntil
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
-        Speaker.shared(this) // warm up K's voice now, so replies are instant later
+        Speaker.shared(this) // warm up K's voice so the popup can answer instantly
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -132,18 +116,11 @@ class WakeWordService : Service(), RecognitionListener {
             ACTION_PAUSE -> {
                 paused = true
                 stopListening()
-                syncBubble()
                 return START_STICKY
             }
             ACTION_RESUME -> {
                 paused = false
-                extendActive()
-                restartListening()
-                syncBubble()
-                return START_STICKY
-            }
-            ACTION_REFRESH -> {
-                syncBubble()
+                startListening()
                 return START_STICKY
             }
         }
@@ -154,22 +131,31 @@ class WakeWordService : Service(), RecognitionListener {
         }
         isRunning = true
         holdWakeLock()
-        syncBubble()
-        if (model == null) loadModel() else restartListening()
+        if (model == null) loadModel() else startListening()
         return START_STICKY
     }
 
     private fun goForeground(): Boolean {
         createChannels()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            lastError = "Microphone permission is missing"
+        }
         return try {
             val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
-            ServiceCompat.startForeground(this, NOTIF_ID, buildNotification(idleText()), type)
+            ServiceCompat.startForeground(this, NOTIF_ID, buildNotification("Say “Hey K” or “Hi K”"), type)
             true
-        } catch (e: Exception) {
-            // Android 14+ won't start a mic service from the background. Opening the K app restarts it.
+        } catch (e: Throwable) {
+            lastError = "Android blocked the listener from starting: ${e.javaClass.simpleName}. Open K once."
             Log.w(TAG, "Can't go foreground", e)
             false
         }
+    }
+
+    private fun holdWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "K:listener")
+            .apply { setReferenceCounted(false); acquire() }
     }
 
     private fun loadModel() {
@@ -179,38 +165,29 @@ class WakeWordService : Service(), RecognitionListener {
             try {
                 updateNotification("Getting “Hey K” ready…")
                 VoskModels.ensure(this@WakeWordService)
-                withContext(Dispatchers.IO) {
-                    model = Model(VoskModels.path(this@WakeWordService))
-                }
-                updateNotification(idleText())
-                restartListening()
-            } catch (e: Exception) {
+                model = withContext(Dispatchers.IO) { Model(VoskModels.path(this@WakeWordService)) }
+                lastError = null
+                updateNotification("Say “Hey K” or “Hi K”")
+                startListening()
+            } catch (e: Throwable) { // Throwable: also catches native-library load errors
+                lastError = "Couldn't load the voice model: ${e.javaClass.simpleName} ${e.message.orEmpty()}".take(160)
                 Log.e(TAG, "Model load failed", e)
-                updateNotification("Couldn't load the voice models. Open K and tap Download.")
+                updateNotification("Couldn't load the voice model. Open K → Test “Hey K”.")
             } finally {
                 loading = false
             }
         }
     }
 
-    // ---------------- Mic ----------------
-
-    private fun restartListening() {
-        stopListening()
-        startListening()
-    }
-
     private fun startListening() {
         if (paused || speech != null) return
         val m = model ?: return
         try {
-            val active = isActive
-            val rec = if (active) Recognizer(m, 16000f) else Recognizer(m, 16000f, GRAMMAR)
+            val rec = Recognizer(m, 16000f, GRAMMAR)
             recognizer = rec
-            activeMic = active
             speech = SpeechService(rec, 16000f).also { it.startListening(this) }
-            updateNotification(idleText())
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            lastError = "Microphone failed to start: ${e.javaClass.simpleName} ${e.message.orEmpty()}".take(160)
             Log.e(TAG, "Mic start failed", e)
             stopListening()
             scope.launch { delay(3000); startListening() }
@@ -219,143 +196,60 @@ class WakeWordService : Service(), RecognitionListener {
 
     private fun stopListening() {
         speech?.let {
-            it.stop()
-            it.shutdown()
+            runCatching { it.stop() }
+            runCatching { it.shutdown() }
         }
         speech = null
-        recognizer?.close()
+        runCatching { recognizer?.close() }
         recognizer = null
     }
-
-    private fun extendActive() {
-        activeUntil = SystemClock.elapsedRealtime() + ACTIVE_WINDOW_MS
-        activeTimer?.cancel()
-        activeTimer = scope.launch {
-            delay(ACTIVE_WINDOW_MS + 500)
-            // 10 minutes of silence: back to "Hey K" only.
-            if (!paused && activeMic) restartListening() else updateNotification(idleText())
-            syncBubble()
-        }
-        syncBubble()
-    }
-
-    // ---------------- Floating button & wake lock ----------------
-
-    private fun syncBubble() {
-        val want = KPrefs(this).bubble && Settings.canDrawOverlays(this) && !paused
-        if (want) {
-            val b = bubble ?: FloatingBubble(
-                this,
-                onTap = { trigger(null) },
-                onLongPress = {
-                    runCatching {
-                        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    }
-                },
-            ).also { bubble = it }
-            b.show()
-            b.setActive(isActive)
-        } else {
-            bubble?.hide()
-        }
-    }
-
-    /** Keeps the CPU awake enough to keep listening while the screen is off. */
-    private fun holdWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        wakeLock = getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "K:listener")
-            .apply { setReferenceCounted(false); acquire() }
-    }
-
-    private fun idleText() = if (isActive) "Active: just speak, no “Hey K” needed" else "Say “Hey K” to talk"
 
     // ---------------- Vosk callbacks (main thread) ----------------
 
     override fun onPartialResult(hypothesis: String?) {
-        // Fast path: trigger as soon as "Hey K" appears, without waiting for silence.
-        if (activeMic) return
-        val text = runCatching { org.json.JSONObject(hypothesis ?: "").optString("partial") }.getOrDefault("")
-        if (VoiceId.WAKE.containsMatchIn(text)) trigger(null)
+        val text = VoiceId.text(hypothesis, "partial")
+        if (VoiceId.WAKE.containsMatchIn(text)) trigger()
     }
 
     override fun onResult(hypothesis: String?) {
         val text = VoiceId.text(hypothesis).trim()
         if (text.isBlank() || text == "[unk]") return
-
-        val isWake = VoiceId.WAKE.containsMatchIn(text)
-        if (!activeMic) {
-            if (isWake) trigger(null)
-            return
-        }
-
-        // ---- ACTIVE mode ----
-        val said = if (isWake) CommandParser.normalize(text) else text
-        if (said.isBlank()) {
-            trigger(null)              // just "Hey K"
-            return
-        }
-        val cmd = ScreenControl.forContext(this, CommandParser.parse(said))
-        val prefs = KPrefs(this)
-
-        // Commands for the app on screen run right here, without covering it with K's popup.
-        if (ScreenControl.isScreenCommand(cmd) || cmd is Command.Media) {
-            val cap = cmd.capability
-            if (cap != null && !prefs.isAllowed(cap)) {
-                flashNote("K isn't allowed to ${cap.verb}")
-                return
-            }
-            extendActive()
-            buzz()
-            if (cmd is Command.Media) {
-                ScreenControl.media(this, cmd.key)
-                flashNote("“$said”")
-            } else {
-                ScreenControl.perform(this, cmd, 0) { msg -> flashNote(msg) }
-            }
-            return
-        }
-
-        if (isWake || cmd !is Command.Unknown || looksLikeRequest(said)) trigger(said)
+        if (VoiceId.WAKE.containsMatchIn(text)) trigger() else flashNote("Heard: “$text”")
     }
 
     override fun onFinalResult(hypothesis: String?) {}
 
     override fun onError(exception: Exception?) {
+        lastError = "Microphone error: ${exception?.message.orEmpty()}".take(160)
         Log.w(TAG, "Vosk error", exception)
         stopListening()
         scope.launch { delay(2000); startListening() }
     }
 
-    override fun onTimeout() = restartListening()
-
-    /** In ACTIVE mode, free questions count only if they clearly sound like a request to K. */
-    private fun looksLikeRequest(text: String) = Regex(
-        """^(?:k\s+|kay\s+)?(?:what|who|whom|whose|when|where|why|how|which|tell me|explain|show me|find|remind|is|are|can|could|should|do|does|will|give me|help)\b"""
-    ).containsMatchIn(text.lowercase()) && text.split(" ").size >= 3
+    override fun onTimeout() {
+        stopListening()
+        startListening()
+    }
 
     // ---------------- Trigger ----------------
 
-    /** Opens K. [text] = a command already heard (ACTIVE mode), or null to start listening. */
-    private fun trigger(text: String?) {
+    private fun trigger() {
         val now = SystemClock.elapsedRealtime()
-        if (now - lastTrigger < 1500) return
+        if (now - lastTrigger < 2000) return
         lastTrigger = now
 
         paused = true
         stopListening()
-        extendActive()
-        bubble?.hide()
         buzz()
+        flashNote("Heard “Hey K”: opening K")
 
         val intent = Intent(this, AssistantActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra(AssistantActivity.EXTRA_FROM_WAKE, true)
-        if (text != null) intent.putExtra(AssistantActivity.EXTRA_TEXT, text)
 
         // "Display over other apps" lets a background service open K directly.
         val launched = Settings.canDrawOverlays(this) && runCatching { startActivity(intent) }.isSuccess
-        // Screen off or locked: the full-screen alert reliably wakes the screen and shows K over the lock screen.
+        // Screen off or locked: the full-screen alert wakes the screen and shows K over the lock screen.
         val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
             !getSystemService(PowerManager::class.java).isInteractive
         if (!launched || locked) showTapToTalk(intent)
@@ -363,18 +257,18 @@ class WakeWordService : Service(), RecognitionListener {
         // Safety net: if K never opens (or closes oddly), start listening again.
         watchdog?.cancel()
         watchdog = scope.launch {
-            delay(if (launched) 6_000 else 20_000)
+            delay(if (launched) 8_000 else 20_000)
             while (AssistantActivity.isAlive) delay(1_000)
             if (paused) {
                 paused = false
-                restartListening()
+                startListening()
             }
         }
     }
 
     private fun buzz() {
         runCatching {
-            getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createOneShot(35, VibrationEffect.DEFAULT_AMPLITUDE))
+            getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createOneShot(60, VibrationEffect.DEFAULT_AMPLITUDE))
         }
     }
 
@@ -390,7 +284,7 @@ class WakeWordService : Service(), RecognitionListener {
         )
         nm.createNotificationChannel(
             NotificationChannel(ALERT_CHANNEL_ID, "K pop-up", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Used when K can't open over other apps"
+                description = "Opens K over the lock screen or when it can't pop up by itself"
             }
         )
     }
@@ -420,11 +314,10 @@ class WakeWordService : Service(), RecognitionListener {
         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(text))
     }
 
-    /** Shows a message in the listener notification for a few seconds (helps tune Voice ID). */
     private fun flashNote(text: String) {
         updateNotification(text)
         noteReset?.cancel()
-        noteReset = scope.launch { delay(5000); updateNotification(idleText()) }
+        noteReset = scope.launch { delay(4000); updateNotification("Say “Hey K” or “Hi K”") }
     }
 
     private fun showTapToTalk(intent: Intent) {
@@ -446,13 +339,10 @@ class WakeWordService : Service(), RecognitionListener {
     override fun onDestroy() {
         isRunning = false
         watchdog?.cancel()
-        activeTimer?.cancel()
         noteReset?.cancel()
         stopListening()
-        model?.close()
+        runCatching { model?.close() }
         model = null
-        bubble?.hide()
-        bubble = null
         runCatching { wakeLock?.release() }
         scope.cancel()
         super.onDestroy()

@@ -25,16 +25,14 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 
 /**
- * The K screen. Greets you like JARVIS, listens (Google speech-to-text, Indian
- * English), understands (offline rules → AI), confirms risky actions by voice,
- * acts, replies — and keeps the conversation going for follow-up questions.
+ * K's popup. Greets you, listens (Google speech-to-text, Indian English),
+ * understands (offline rules → AI fallback), confirms calls/SMS by voice,
+ * acts, replies, closes.
  */
 class AssistantActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_FROM_WAKE = "from_wake"
-        /** A command already heard by the background listener (ACTIVE mode). */
-        const val EXTRA_TEXT = "text"
 
         @Volatile
         var isAlive = false
@@ -42,8 +40,7 @@ class AssistantActivity : ComponentActivity() {
 
         private val NO = Regex("""\b(?:no|nope|nah|cancel|stop|don't|do not|wait|beda|illa|nahi)\b""")
         private val YES = Regex("""\b(?:yes|yeah|yep|yup|ya|haan|han|howdu|sure|ok|okay|do it|go ahead|send|call|confirm|correct)\b""")
-        private val GREETINGS = listOf("Yes, sir?", "Yes?", "Sir?", "Go ahead.")
-        private val GOODBYE = Regex("""^(?:thanks?|thank you|that's all|nothing|no thanks|bye|goodbye|ok thanks)\b""")
+        private val GREETINGS = listOf("Yes, sir?", "Yes?", "Go ahead, sir.")
     }
 
     enum class Phase { LISTENING, THINKING, SPEAKING, CONFIRM, DONE }
@@ -61,8 +58,7 @@ class AssistantActivity : ComponentActivity() {
 
     /** Set when K asked you to unlock the phone; K closes after you unlock. */
     var awaitingUnlock = false
-
-    /** Set when an action opened another app; K then steps aside (but stays in ACTIVE mode). */
+    /** Kept for ActionExecutor; the popup closes after every action anyway. */
     var launchedApp = false
 
     private lateinit var prefs: KPrefs
@@ -73,15 +69,12 @@ class AssistantActivity : ComponentActivity() {
 
     private var listeningActive = false
     private var confirming = false
-    private var followUp = false
     private var pendingConfirm: (() -> Outcome)? = null
     private var pendingRetry: (() -> Outcome)? = null
     private var missedOnce = false
     private var busyRetries = 0
-    private var preferOffline = true
     private var listenStartedAt = 0L
     private var createdAt = 0L
-    private val history = mutableListOf<Pair<String, String>>()
 
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) greetAndListen() else finishWith("I need microphone access, sir. Please allow it in the K app.")
@@ -102,7 +95,7 @@ class AssistantActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         getSystemService(NotificationManager::class.java)?.cancel(WakeWordService.ALERT_ID)
-        WakeWordService.pause(this) // free the mic for the full recognizer
+        WakeWordService.pause(this) // free the mic for Google's recognizer
 
         prefs = KPrefs(this)
         speaker = Speaker.shared(this)
@@ -117,7 +110,7 @@ class AssistantActivity : ComponentActivity() {
         recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply { setRecognitionListener(listener) }
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            start(intent)
+            greetAndListen()
         } else {
             micPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
@@ -127,25 +120,11 @@ class AssistantActivity : ComponentActivity() {
         super.onNewIntent(intent)
         getSystemService(NotificationManager::class.java)?.cancel(WakeWordService.ALERT_ID)
         // On the lock screen K can be opened twice at once (direct + full-screen alert): ignore the duplicate.
-        if (System.currentTimeMillis() - createdAt < 2500 && intent.getStringExtra(EXTRA_TEXT) == null) return
-        // Called again while open ("Hey K" / tile / gesture): start fresh.
+        if (System.currentTimeMillis() - createdAt < 2500) return
         pendingConfirm = null
         confirmQuestion = null
         missedOnce = false
-        followUp = false
-        launchedApp = false
-        start(intent)
-    }
-
-    /** Either run the command the background listener already heard, or greet and listen. */
-    private fun start(i: Intent?) {
-        val text = i?.getStringExtra(EXTRA_TEXT)
-        if (!text.isNullOrBlank()) {
-            heard = text
-            onCommand(text)
-        } else {
-            greetAndListen()
-        }
+        greetAndListen()
     }
 
     private fun greetAndListen() {
@@ -169,18 +148,13 @@ class AssistantActivity : ComponentActivity() {
         listeningActive = true
         listenStartedAt = System.currentTimeMillis()
         rec.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            // On-device recognition is much faster when the offline English pack is installed.
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
-            // Give you time to think, but stop soon after you finish speaking.
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L)
         })
-        // Watchdog: if the recognizer silently hangs, restart it.
+        // Safety net: if the recognizer silently hangs, start it again.
         val started = listenStartedAt
         handler.postDelayed({
             if (listeningActive && listenStartedAt == started) {
@@ -196,7 +170,7 @@ class AssistantActivity : ComponentActivity() {
         recognizer?.cancel()
     }
 
-    /** Tap on the sphere. */
+    /** Tap on the popup = talk again. */
     fun talkAgain() {
         missedOnce = false
         startListening(confirm = pendingConfirm != null)
@@ -232,22 +206,15 @@ class AssistantActivity : ComponentActivity() {
     }
 
     private fun onRecognitionError(error: Int) {
-        // ERROR_CLIENT comes from the session we just cancelled. Ignore it completely,
-        // otherwise the NEW session's result gets thrown away (old "opens but does nothing" bug).
+        // ERROR_CLIENT belongs to the session we just cancelled. Ignoring it keeps the new
+        // session's result from being thrown away.
         if (error == SpeechRecognizer.ERROR_CLIENT) return
         if (!listeningActive) return
         listeningActive = false
         level = 0f
         when (error) {
-            11, 12, 13 -> { // server disconnected / language not supported / language pack unavailable offline
-                if (preferOffline) {
-                    preferOffline = false
-                    startListening(confirming)
-                } else finishWith("Speech recognition isn't working right now, sir.")
-            }
             SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> when {
                 confirming -> finishWith("Alright, I'll leave it.")
-                followUp -> closeQuietly()          // conversation over; background listener takes over
                 !missedOnce -> {
                     missedOnce = true
                     reply = "Sorry sir, I didn't catch that."
@@ -258,11 +225,12 @@ class AssistantActivity : ComponentActivity() {
             }
             SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
                 if (busyRetries++ < 3) handler.postDelayed({ startListening(confirming) }, 400)
-                else finishWith("The microphone is busy right now.")
-            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> finishWith("I need microphone access, sir.")
+                else finishWith("The microphone is busy right now. (error 8)")
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> finishWith("I need microphone access, sir. (error 9)")
             SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER ->
-                finishWith("I need internet for that, sir. Try again in a moment.")
-            else -> finishWith("Something went wrong with speech. Please try again.")
+                finishWith("I need internet for speech, sir. (error $error)")
+            SpeechRecognizer.ERROR_AUDIO -> finishWith("The microphone isn't working. (error 3)")
+            else -> finishWith("Speech recognition failed. (error $error)")
         }
     }
 
@@ -271,10 +239,6 @@ class AssistantActivity : ComponentActivity() {
     private fun onCommand(text: String) {
         phase = Phase.THINKING
         reply = ""
-        if (followUp && GOODBYE.containsMatchIn(text.lowercase())) {
-            finishWith("Anytime, sir.")
-            return
-        }
         val cmd = CommandParser.parse(text)
         if (cmd !is Command.Unknown) {
             handle(executor.execute(cmd))
@@ -286,7 +250,7 @@ class AssistantActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             val aiCmd = try {
-                GroqBrain.interpret(prefs.groqKey, prefs.groqModel, text, history)
+                GroqBrain.interpret(prefs.groqKey, prefs.groqModel, text)
             } catch (e: Exception) {
                 null
             }
@@ -294,35 +258,14 @@ class AssistantActivity : ComponentActivity() {
             when (aiCmd) {
                 null -> finishWith("I couldn't reach my AI brain, sir. Check the internet and the Groq key.")
                 is Command.Unknown -> finishWith("I'm afraid I can't do that yet, sir.")
-                is Command.Say -> {
-                    if (!prefs.isAllowed(Capability.AI)) {
-                        handle(executor.execute(aiCmd))
-                    } else {
-                        history += "user" to text
-                        history += "assistant" to aiCmd.text
-                        converse(aiCmd.text)
-                    }
-                }
                 else -> handle(executor.execute(aiCmd))
             }
         }
     }
 
-    /** Speak an AI answer, then keep listening for a follow-up question. */
-    private fun converse(text: String) {
-        stopRecognizer()
-        reply = text
-        phase = Phase.SPEAKING
-        speaker.say(text) {
-            followUp = true
-            missedOnce = true
-            startListening()
-        }
-    }
-
     private fun handle(o: Outcome) {
         when (o) {
-            is Outcome.Done -> finishWith(o.speech, o.closeAfter, o.after, keepListening = true)
+            is Outcome.Done -> finishWith(o.speech, o.closeAfter, o.after)
             is Outcome.NeedsConfirm -> {
                 pendingConfirm = o.action
                 confirmQuestion = o.question
@@ -368,31 +311,16 @@ class AssistantActivity : ComponentActivity() {
         finishWith("Very well, cancelled.")
     }
 
-    /**
-     * Speak [text], run [after]. Then:
-     *  • if another app was opened (or a call started) → step aside; the background listener stays active 10 min
-     *  • if [keepListening] → keep listening for your next command right here
-     *  • otherwise close.
-     */
-    private fun finishWith(text: String, close: Boolean = true, after: (() -> Unit)? = null, keepListening: Boolean = false) {
+    /** Speak [text], run [after], then close (unless waiting for you to unlock). */
+    private fun finishWith(text: String, close: Boolean = true, after: (() -> Unit)? = null) {
         stopRecognizer()
         reply = text
         phase = Phase.SPEAKING
         speaker.say(text) {
+            phase = Phase.DONE
             after?.invoke()
-            when {
-                awaitingUnlock -> { phase = Phase.DONE }
-                launchedApp || after != null -> { phase = Phase.DONE; handler.postDelayed({ if (!isFinishing) finish() }, 300) }
-                keepListening && close -> { followUp = true; missedOnce = true; startListening() }
-                close -> { phase = Phase.DONE; handler.postDelayed({ if (!isFinishing) finish() }, 500) }
-                else -> { phase = Phase.DONE }
-            }
+            if (close && !awaitingUnlock) handler.postDelayed({ if (!isFinishing) finish() }, 600)
         }
-    }
-
-    private fun closeQuietly() {
-        phase = Phase.DONE
-        handler.postDelayed({ if (!isFinishing) finish() }, 400)
     }
 
     // ---------------- Lifecycle ----------------
