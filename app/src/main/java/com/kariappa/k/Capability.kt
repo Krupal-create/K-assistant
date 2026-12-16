@@ -1,0 +1,60 @@
+package com.kariappa.k
+
+import android.Manifest
+import android.content.Context
+
+/**
+ * Everything K is able to do. You switch each one on or off in the K app,
+ * and K refuses anything you have switched off — even if the AI asks for it.
+ */
+enum class Capability(
+    val title: String,
+    val example: String,
+    val verb: String,
+    val sensitive: Boolean = false,
+    val runtimePermissions: Array<String> = emptyArray(),
+) {
+    CALLS("Phone calls", "“Call Amma”", "make calls", true,
+        arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.READ_CONTACTS)),
+    SMS("Send SMS", "“Message Ravi saying I'm on the way”", "send SMS", true,
+        arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.READ_CONTACTS)),
+    WHATSAPP("WhatsApp", "“WhatsApp Appa saying reached home” (you tap send)", "open WhatsApp chats", false,
+        arrayOf(Manifest.permission.READ_CONTACTS)),
+    OPEN_APPS("Open apps", "“Open Instagram”", "open apps"),
+    FLASHLIGHT("Flashlight", "“Turn on the torch”", "use the flashlight"),
+    ALARMS("Alarms & timers", "“Wake me up at 6:30 am”, “Timer for 10 minutes”", "set alarms or timers"),
+    VOLUME("Volume", "“Volume up”, “Mute”", "change the volume"),
+    NAVIGATION("Maps", "“Navigate to Madikeri”", "start navigation"),
+    SEARCH("Google & YouTube", "“Search coffee prices today”, “Play lo-fi on YouTube”", "search the web"),
+    CAMERA("Camera", "“Take a selfie”", "open the camera"),
+    PANELS("Wi-Fi, Bluetooth & data", "“Turn on Wi-Fi” opens the quick panel", "open settings panels"),
+    INFO("Time, date & battery", "“What's the time?”, “Battery level”", "read phone info"),
+    AI("AI fallback (Groq)", "Anything K doesn't know goes to the AI. Needs internet and a key.", "use the AI brain"),
+}
+
+class KPrefs(context: Context) {
+    private val sp = context.applicationContext.getSharedPreferences("k_prefs", Context.MODE_PRIVATE)
+
+    fun isAllowed(c: Capability): Boolean = sp.getBoolean("allow_${c.name}", true)
+    fun setAllowed(c: Capability, on: Boolean) = sp.edit().putBoolean("allow_${c.name}", on).apply()
+
+    /** For sensitive actions (calls, SMS): ask "yes or no?" before doing it. */
+    fun mustConfirm(c: Capability): Boolean = sp.getBoolean("confirm_${c.name}", true)
+    fun setConfirm(c: Capability, on: Boolean) = sp.edit().putBoolean("confirm_${c.name}", on).apply()
+
+    var groqKey: String
+        get() = sp.getString("groq_key", "") ?: ""
+        set(v) = sp.edit().putString("groq_key", v).apply()
+
+    var groqModel: String
+        get() = sp.getString("groq_model", DEFAULT_MODEL) ?: DEFAULT_MODEL
+        set(v) = sp.edit().putString("groq_model", v).apply()
+
+    var wakeEnabled: Boolean
+        get() = sp.getBoolean("wake_enabled", false)
+        set(v) = sp.edit().putBoolean("wake_enabled", v).apply()
+
+    companion object {
+        const val DEFAULT_MODEL = "llama-3.3-70b-versatile"
+    }
+}
