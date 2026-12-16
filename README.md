@@ -1,5 +1,8 @@
 # K — personal voice assistant (Android, Kotlin)
 
+**New in v2:** your logo, Jarvis-style full-screen listening sphere, Voice ID (wakes only for your voice),
+face lock on opening, Jarvis-like British voice with greeting, and follow-up conversation with the AI.
+
 Say **"Hey K"** (or tap the tile/icon), speak a command, and K does it on your phone —
 but only the things you've allowed in K's own permission switches.
 

@@ -10,40 +10,53 @@ import java.net.URL
 import java.util.zip.ZipInputStream
 
 /**
- * Downloads the small offline speech model used only to spot "Hey K".
- * Indian-English model first (~36 MB), US-English as a backup.
+ * Downloads the two small offline models K needs:
+ *  1. speech model (~36 MB) to spot "Hey K"
+ *  2. speaker model (~13 MB) to check it's YOUR voice
  */
 object VoskModels {
-    private val URLS = listOf(
+    private val SPEECH_URLS = listOf(
         "https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip",
         "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip",
     )
+    private const val SPEAKER_URL = "https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip"
 
-    private fun root(ctx: Context) = File(ctx.filesDir, "vosk-model")
-    fun isReady(ctx: Context) = File(root(ctx), ".ready").exists()
-    fun path(ctx: Context): String = root(ctx).absolutePath
+    private fun speechDir(ctx: Context) = File(ctx.filesDir, "vosk-model")
+    private fun speakerDir(ctx: Context) = File(ctx.filesDir, "vosk-spk")
+    private fun ready(dir: File) = File(dir, ".ready").exists()
 
-    /** Returns the model folder, downloading it first if needed. */
-    suspend fun ensure(ctx: Context): String {
+    fun isReady(ctx: Context) = ready(speechDir(ctx)) && ready(speakerDir(ctx))
+    fun path(ctx: Context): String = speechDir(ctx).absolutePath
+    fun speakerPath(ctx: Context): String = speakerDir(ctx).absolutePath
+
+    /** Downloads whatever is missing. */
+    suspend fun ensure(ctx: Context) {
         if (!isReady(ctx)) download(ctx.applicationContext) {}
-        return path(ctx)
     }
 
     suspend fun download(ctx: Context, onProgress: (Int) -> Unit) = withContext(Dispatchers.IO) {
-        var last: Exception? = null
-        for (url in URLS) {
-            try {
-                fetchAndUnpack(ctx, url, onProgress)
-                return@withContext
-            } catch (e: Exception) {
-                last = e
+        if (!ready(speechDir(ctx))) {
+            var last: Exception? = null
+            var ok = false
+            for (url in SPEECH_URLS) {
+                try {
+                    fetchAndUnpack(ctx, url, speechDir(ctx)) { onProgress(it * 75 / 100) }
+                    ok = true
+                    break
+                } catch (e: Exception) {
+                    last = e
+                }
             }
+            if (!ok) throw last ?: IOException("Download failed")
         }
-        throw last ?: IOException("Download failed")
+        if (!ready(speakerDir(ctx))) {
+            fetchAndUnpack(ctx, SPEAKER_URL, speakerDir(ctx)) { onProgress(75 + it * 25 / 100) }
+        }
+        withContext(Dispatchers.Main) { onProgress(100) }
     }
 
-    private suspend fun fetchAndUnpack(ctx: Context, url: String, onProgress: (Int) -> Unit) {
-        val zip = File(ctx.cacheDir, "vosk.zip")
+    private suspend fun fetchAndUnpack(ctx: Context, url: String, dest: File, onProgress: (Int) -> Unit) {
+        val zip = File(ctx.cacheDir, "vosk-${dest.name}.zip")
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 30_000
@@ -76,7 +89,7 @@ object VoskModels {
         }
 
         // Unzip, dropping the top-level folder name, with a zip-slip check.
-        val tmp = File(ctx.filesDir, "vosk-tmp").apply { deleteRecursively(); mkdirs() }
+        val tmp = File(ctx.filesDir, "${dest.name}-tmp").apply { deleteRecursively(); mkdirs() }
         val tmpRoot = tmp.canonicalPath + File.separator
         ZipInputStream(zip.inputStream().buffered()).use { zis ->
             var entry = zis.nextEntry
@@ -97,7 +110,6 @@ object VoskModels {
         }
         zip.delete()
 
-        val dest = root(ctx)
         dest.deleteRecursively()
         if (!tmp.renameTo(dest)) throw IOException("Couldn't save the model")
         File(dest, ".ready").createNewFile()

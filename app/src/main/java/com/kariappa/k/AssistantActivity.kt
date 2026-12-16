@@ -25,8 +25,9 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 
 /**
- * The K sheet. Listens (Google speech-to-text, Indian English), understands
- * (offline rules → AI fallback), confirms sensitive actions by voice, acts, replies.
+ * The K screen. Greets you like JARVIS, listens (Google speech-to-text, Indian
+ * English), understands (offline rules → AI), confirms risky actions by voice,
+ * acts, replies — and keeps the conversation going for follow-up questions.
  */
 class AssistantActivity : ComponentActivity() {
 
@@ -39,11 +40,13 @@ class AssistantActivity : ComponentActivity() {
 
         private val NO = Regex("""\b(?:no|nope|nah|cancel|stop|don't|do not|wait|beda|illa|nahi)\b""")
         private val YES = Regex("""\b(?:yes|yeah|yep|yup|ya|haan|han|howdu|sure|ok|okay|do it|go ahead|send|call|confirm|correct)\b""")
+        private val GREETINGS = listOf("Yes, sir?", "At your service, sir.", "I'm listening.", "How can I help, sir?", "Go ahead, sir.")
+        private val GOODBYE = Regex("""^(?:thanks?|thank you|that's all|nothing|no thanks|bye|goodbye|ok thanks)\b""")
     }
 
     enum class Phase { LISTENING, THINKING, SPEAKING, CONFIRM, DONE }
 
-    var phase by mutableStateOf(Phase.LISTENING)
+    var phase by mutableStateOf(Phase.SPEAKING)
         private set
     var heard by mutableStateOf("")
         private set
@@ -65,20 +68,22 @@ class AssistantActivity : ComponentActivity() {
 
     private var listeningActive = false
     private var confirming = false
+    private var followUp = false
     private var pendingConfirm: (() -> Outcome)? = null
     private var pendingRetry: (() -> Outcome)? = null
     private var missedOnce = false
     private var busyRetries = 0
+    private val history = mutableListOf<Pair<String, String>>()
 
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startListening() else finishWith("I need microphone access. Open the K app to allow it.")
+        if (granted) greetAndListen() else finishWith("I need microphone access, sir. Please allow it in the K app.")
     }
 
     private val actionPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         val retry = pendingRetry
         pendingRetry = null
         if (retry != null && result.values.all { it }) handle(retry())
-        else finishWith("I can't do that without that permission.")
+        else finishWith("I can't do that without that permission, sir.")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -86,14 +91,15 @@ class AssistantActivity : ComponentActivity() {
         isAlive = true
         showOverLockScreen()
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         getSystemService(NotificationManager::class.java)?.cancel(WakeWordService.ALERT_ID)
-        WakeWordService.pause(this) // free the mic for the real recognizer
+        WakeWordService.pause(this) // free the mic for the full recognizer
 
         prefs = KPrefs(this)
         speaker = Speaker(this)
         executor = ActionExecutor(this, prefs)
 
-        setContent { KTheme { AssistantSheet(this) } }
+        setContent { KTheme { ListeningScreen(this) } }
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             finishWith("Speech recognition isn't available. Please install or update the Google app.")
@@ -102,7 +108,7 @@ class AssistantActivity : ComponentActivity() {
         recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply { setRecognitionListener(listener) }
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            startListening()
+            greetAndListen()
         } else {
             micPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
@@ -110,11 +116,20 @@ class AssistantActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        // Triggered again while open (tile / "Hey K" / assist gesture): start a fresh question.
+        // Called again while open ("Hey K" / tile / gesture): start fresh.
         pendingConfirm = null
         confirmQuestion = null
         missedOnce = false
-        startListening()
+        followUp = false
+        greetAndListen()
+    }
+
+    private fun greetAndListen() {
+        stopRecognizer()
+        heard = ""
+        reply = GREETINGS.random()
+        phase = Phase.SPEAKING
+        speaker.say(reply) { startListening() }
     }
 
     // ---------------- Listening ----------------
@@ -124,10 +139,7 @@ class AssistantActivity : ComponentActivity() {
         handler.removeCallbacksAndMessages(null)
         speaker.stop()
         confirming = confirm
-        if (!confirm) {
-            heard = ""
-            reply = ""
-        }
+        if (!confirm) heard = ""
         phase = if (confirm) Phase.CONFIRM else Phase.LISTENING
         listeningActive = true
         rec.cancel()
@@ -137,6 +149,9 @@ class AssistantActivity : ComponentActivity() {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            // Give you time to think, but stop soon after you finish speaking.
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L)
         })
     }
 
@@ -146,14 +161,7 @@ class AssistantActivity : ComponentActivity() {
         recognizer?.cancel()
     }
 
-    /** Called when you tap the text box: stop listening so K doesn't time out while you type. */
-    fun pauseForTyping() {
-        if (listeningActive) {
-            stopRecognizer()
-            if (phase == Phase.LISTENING) reply = "Type your command"
-        }
-    }
-
+    /** Tap on the sphere. */
     fun talkAgain() {
         missedOnce = false
         startListening(confirm = pendingConfirm != null)
@@ -195,59 +203,77 @@ class AssistantActivity : ComponentActivity() {
         when (error) {
             SpeechRecognizer.ERROR_CLIENT -> Unit
             SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> when {
-                confirming -> finishWith("Okay, I'll leave it.")
+                confirming -> finishWith("Alright, I'll leave it.")
+                followUp -> closeQuietly()          // conversation over
                 !missedOnce -> {
                     missedOnce = true
-                    reply = "Sorry, I didn't catch that."
+                    reply = "Sorry sir, I didn't catch that."
                     phase = Phase.SPEAKING
                     speaker.say(reply) { startListening() }
                 }
-                else -> finishWith("I didn't hear anything. Talk to you later.")
+                else -> finishWith("I'll be here if you need me.")
             }
             SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
                 if (busyRetries++ < 3) handler.postDelayed({ startListening(confirming) }, 400)
                 else finishWith("The microphone is busy right now.")
-            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> finishWith("I need microphone access.")
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> finishWith("I need microphone access, sir.")
             SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER ->
-                finishWith("I need internet for speech right now. Try again in a moment.")
+                finishWith("I need internet for that, sir. Try again in a moment.")
             else -> finishWith("Something went wrong with speech. Please try again.")
         }
     }
 
     // ---------------- Understanding & acting ----------------
 
-    fun submitTyped(text: String) {
-        val t = text.trim()
-        if (t.isEmpty()) return
-        stopRecognizer()
-        heard = t
-        if (pendingConfirm != null) onConfirmAnswer(t) else onCommand(t)
-    }
-
     private fun onCommand(text: String) {
         phase = Phase.THINKING
         reply = ""
+        if (followUp && GOODBYE.containsMatchIn(text.lowercase())) {
+            finishWith("Anytime, sir.")
+            return
+        }
         val cmd = CommandParser.parse(text)
         if (cmd !is Command.Unknown) {
             handle(executor.execute(cmd))
             return
         }
         if (!prefs.isAllowed(Capability.AI) || prefs.groqKey.isBlank()) {
-            finishWith("Sorry, I don't know how to do that yet.")
+            finishWith("I'm afraid I can't do that yet, sir.")
             return
         }
         lifecycleScope.launch {
             val aiCmd = try {
-                GroqBrain.interpret(prefs.groqKey, prefs.groqModel, text)
+                GroqBrain.interpret(prefs.groqKey, prefs.groqModel, text, history)
             } catch (e: Exception) {
                 null
             }
             if (isFinishing || isDestroyed) return@launch
             when (aiCmd) {
-                null -> finishWith("I couldn't reach my AI brain. Check the internet and your Groq key.")
-                is Command.Unknown -> finishWith("Sorry, I can't do that yet.")
+                null -> finishWith("I couldn't reach my AI brain, sir. Check the internet and the Groq key.")
+                is Command.Unknown -> finishWith("I'm afraid I can't do that yet, sir.")
+                is Command.Say -> {
+                    if (!prefs.isAllowed(Capability.AI)) {
+                        handle(executor.execute(aiCmd))
+                    } else {
+                        history += "user" to text
+                        history += "assistant" to aiCmd.text
+                        converse(aiCmd.text)
+                    }
+                }
                 else -> handle(executor.execute(aiCmd))
             }
+        }
+    }
+
+    /** Speak an AI answer, then keep listening for a follow-up question. */
+    private fun converse(text: String) {
+        stopRecognizer()
+        reply = text
+        phase = Phase.SPEAKING
+        speaker.say(text) {
+            followUp = true
+            missedOnce = true
+            startListening()
         }
     }
 
@@ -279,7 +305,7 @@ class AssistantActivity : ComponentActivity() {
             else -> {
                 pendingConfirm = null
                 confirmQuestion = null
-                finishWith("I wasn't sure, so I didn't do it.")
+                finishWith("I wasn't sure, so I didn't do it, sir.")
             }
         }
     }
@@ -296,7 +322,7 @@ class AssistantActivity : ComponentActivity() {
         pendingConfirm = null
         confirmQuestion = null
         stopRecognizer()
-        finishWith("Okay, cancelled.")
+        finishWith("Very well, cancelled.")
     }
 
     private fun finishWith(text: String, close: Boolean = true, after: (() -> Unit)? = null) {
@@ -306,8 +332,13 @@ class AssistantActivity : ComponentActivity() {
         speaker.say(text) {
             phase = Phase.DONE
             after?.invoke()
-            if (close && !awaitingUnlock) handler.postDelayed({ if (!isFinishing) finish() }, 600)
+            if (close && !awaitingUnlock) handler.postDelayed({ if (!isFinishing) finish() }, 700)
         }
+    }
+
+    private fun closeQuietly() {
+        phase = Phase.DONE
+        handler.postDelayed({ if (!isFinishing) finish() }, 400)
     }
 
     // ---------------- Lifecycle ----------------

@@ -31,6 +31,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
+import org.vosk.SpeakerModel
 import org.vosk.android.RecognitionListener
 import org.vosk.android.SpeechService
 
@@ -53,8 +54,7 @@ class WakeWordService : Service(), RecognitionListener {
         private const val ACTION_RESUME = "com.kariappa.k.RESUME"
 
         /** Phrases the detector is allowed to hear. "[unk]" soaks up everything else. */
-        private const val GRAMMAR = """["hey kay", "hey k", "okay kay", "ok kay", "[unk]"]"""
-        private val WAKE = Regex("""\b(?:hey|okay|ok)\s+(?:kay|k)\b""")
+        const val GRAMMAR = """["hey kay", "hey k", "okay kay", "ok kay", "[unk]"]"""
 
         @Volatile
         var isRunning = false
@@ -84,6 +84,7 @@ class WakeWordService : Service(), RecognitionListener {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var model: Model? = null
+    private var speakerModel: SpeakerModel? = null
     private var recognizer: Recognizer? = null
     private var speech: SpeechService? = null
     private var paused = false
@@ -141,8 +142,11 @@ class WakeWordService : Service(), RecognitionListener {
         scope.launch {
             try {
                 updateNotification("Getting “Hey K” ready…")
-                val path = VoskModels.ensure(this@WakeWordService)
-                model = withContext(Dispatchers.IO) { Model(path) }
+                VoskModels.ensure(this@WakeWordService)
+                withContext(Dispatchers.IO) {
+                    model = Model(VoskModels.path(this@WakeWordService))
+                    speakerModel = SpeakerModel(VoskModels.speakerPath(this@WakeWordService))
+                }
                 updateNotification("Say “Hey K” to talk")
                 startListening()
             } catch (e: Exception) {
@@ -159,6 +163,7 @@ class WakeWordService : Service(), RecognitionListener {
         val m = model ?: return
         try {
             val rec = Recognizer(m, 16000f, GRAMMAR)
+            speakerModel?.let { rec.setSpeakerModel(it) }
             recognizer = rec
             speech = SpeechService(rec, 16000f).also { it.startListening(this) }
         } catch (e: Exception) {
@@ -180,8 +185,33 @@ class WakeWordService : Service(), RecognitionListener {
 
     // ---- Vosk callbacks (main thread) ----
 
-    override fun onPartialResult(hypothesis: String?) = check(hypothesis, "partial")
-    override fun onResult(hypothesis: String?) = check(hypothesis, "text")
+    override fun onPartialResult(hypothesis: String?) {
+        // Fast path only when voice lock is off; with voice lock we wait for the full
+        // result, because only that carries the speaker fingerprint.
+        if (voiceLockActive()) return
+        val text = runCatching { JSONObject(hypothesis ?: "").optString("partial") }.getOrDefault("")
+        if (VoiceId.WAKE.containsMatchIn(text)) trigger()
+    }
+
+    override fun onResult(hypothesis: String?) {
+        if (!VoiceId.WAKE.containsMatchIn(VoiceId.text(hypothesis))) return
+        val prefs = KPrefs(this)
+        val profile = prefs.voiceProfile
+        if (!prefs.voiceLock || profile == null) {
+            trigger()
+            return
+        }
+        val vec = VoiceId.speakerVector(hypothesis) ?: return
+        val score = VoiceId.cosine(vec, profile)
+        prefs.lastVoiceScore = score
+        Log.d(TAG, "Hey K voice score %.2f (needs %.2f)".format(score, prefs.voiceThreshold))
+        if (score >= prefs.voiceThreshold) trigger()
+    }
+
+    private fun voiceLockActive(): Boolean {
+        val p = KPrefs(this)
+        return p.voiceLock && p.voiceProfile != null
+    }
     override fun onFinalResult(hypothesis: String?) {}
     override fun onError(exception: Exception?) {
         Log.w(TAG, "Vosk error", exception)
@@ -191,12 +221,6 @@ class WakeWordService : Service(), RecognitionListener {
     override fun onTimeout() {
         stopListening()
         startListening()
-    }
-
-    private fun check(json: String?, key: String) {
-        if (json.isNullOrBlank()) return
-        val text = runCatching { JSONObject(json).optString(key) }.getOrNull() ?: return
-        if (WAKE.containsMatchIn(text)) trigger()
     }
 
     private fun trigger() {
@@ -299,6 +323,8 @@ class WakeWordService : Service(), RecognitionListener {
         stopListening()
         model?.close()
         model = null
+        speakerModel?.close()
+        speakerModel = null
         scope.cancel()
         super.onDestroy()
     }

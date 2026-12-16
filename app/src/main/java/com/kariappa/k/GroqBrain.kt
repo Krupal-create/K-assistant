@@ -20,8 +20,9 @@ object GroqBrain {
     private const val ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 
     private val SYSTEM_PROMPT = """
-        You are the intent parser for K, a personal voice assistant on an Android phone in India.
-        Turn the user's spoken request into ONE JSON object and nothing else.
+        You are K, a personal AI assistant on the user's Android phone in India, in the style of JARVIS:
+        calm, sharp, warm, lightly witty, and you address the user as "sir".
+        For every message, reply with ONE JSON object and nothing else.
         Always include "action". Allowed actions and their fields:
         - "call": "contact"
         - "sms": "contact", "message"
@@ -37,23 +38,33 @@ object GroqBrain {
         - "camera": "selfie" (true or false)
         - "panel": "panel" ("wifi", "bluetooth", "internet", "settings")
         - "time", "date", "battery": no fields
-        - "answer": "reply" — for questions or chat you can answer yourself. Under 40 words, plain spoken English, no markdown, no lists.
+        - "answer": "reply" — for questions, advice or conversation you can answer yourself. It will be spoken aloud: under 60 words, natural spoken English, no markdown, no lists, no emojis.
         - "unknown": the request needs something K cannot do.
+        Any action may also include a short spoken "reply" in your JARVIS voice (e.g. "Calling Amma now, sir.").
+        Use earlier messages in the conversation to resolve follow-ups like "and tomorrow?" or "call him".
         The user may mix English with Kannada, Hindi or Kodava words; understand them anyway.
     """.trimIndent()
 
-    suspend fun interpret(apiKey: String, model: String, text: String): Command = withContext(Dispatchers.IO) {
+    /** [history] = earlier turns of this conversation, as (role, content) with role "user" or "assistant". */
+    suspend fun interpret(
+        apiKey: String,
+        model: String,
+        text: String,
+        history: List<Pair<String, String>> = emptyList(),
+    ): Command = withContext(Dispatchers.IO) {
         val now = SimpleDateFormat("EEEE d MMMM yyyy, h:mm a", Locale.ENGLISH).format(Date())
         val body = JSONObject()
             .put("model", model)
             .put("temperature", 0.2)
-            .put("max_tokens", 200)
+            .put("max_tokens", 300)
             .put("response_format", JSONObject().put("type", "json_object"))
-            .put(
-                "messages", JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", "$SYSTEM_PROMPT\nCurrent local time: $now"))
-                    .put(JSONObject().put("role", "user").put("content", text))
-            )
+            .put("messages", JSONArray().apply {
+                put(JSONObject().put("role", "system").put("content", "$SYSTEM_PROMPT\nCurrent local time: $now"))
+                history.takeLast(8).forEach { (role, content) ->
+                    put(JSONObject().put("role", role).put("content", content))
+                }
+                put(JSONObject().put("role", "user").put("content", text))
+            })
 
         val conn = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"

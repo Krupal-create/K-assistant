@@ -7,18 +7,30 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-/** K's voice. `say(text) { ... }` runs the block when K finishes speaking. */
-class Speaker(context: Context) : TextToSpeech.OnInitListener {
+/**
+ * K's voice. Picks a calm British male voice (Jarvis-style) unless you chose
+ * another in settings. `say(text) { ... }` runs the block when K finishes.
+ */
+class Speaker(context: Context, private val onReady: (() -> Unit)? = null) : TextToSpeech.OnInitListener {
+    private val prefs = KPrefs(context)
     private val main = Handler(Looper.getMainLooper())
     private val tts = TextToSpeech(context.applicationContext, this)
     private var ready = false
     private var failed = false
     private var queued: Pair<String, (() -> Unit)?>? = null
     private val callbacks = ConcurrentHashMap<String, () -> Unit>()
+
+    /** Voice-name prefixes that sound most like Jarvis on Google's TTS engine, best first. */
+    private val jarvisLike = listOf(
+        "en-gb-x-rjs", "en-gb-x-gbd", "en-gb-x-gbb",
+        "en-us-x-iom", "en-us-x-iol", "en-us-x-tpd",
+        "en-in-x-ene", "en-in-x-end", "en-au-x-aud",
+    )
 
     override fun onInit(status: Int) {
         if (status != TextToSpeech.SUCCESS) {
@@ -27,9 +39,7 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
             queued = null
             return
         }
-        val r = tts.setLanguage(Locale("en", "IN"))
-        if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) tts.setLanguage(Locale.US)
-        tts.setSpeechRate(1.05f)
+        applyVoice(prefs.voiceName)
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
             override fun onDone(utteranceId: String?) = fire(utteranceId)
@@ -40,7 +50,39 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
         ready = true
         queued?.let { (text, cb) -> say(text, cb) }
         queued = null
+        onReady?.let { cb -> main.post { cb() } }
     }
+
+    /** English voices installed on this phone, best Jarvis-like ones first. */
+    fun englishVoices(): List<Voice> {
+        if (!ready) return emptyList()
+        val all = runCatching { tts.voices }.getOrNull().orEmpty()
+            .filter { it.locale.language == "en" && !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
+        return all.sortedWith(compareBy<Voice>(
+            { v -> jarvisLike.indexOfFirst { v.name.startsWith(it) }.let { if (it < 0) 99 else it } },
+            { v -> if (v.isNetworkConnectionRequired) 1 else 0 },
+            { it.name },
+        ))
+    }
+
+    /** Use [name], or auto-pick the most Jarvis-like voice if blank/missing. */
+    fun applyVoice(name: String) {
+        val voices = runCatching { tts.voices }.getOrNull().orEmpty()
+        val chosen = voices.firstOrNull { it.name == name }
+            ?: jarvisLike.firstNotNullOfOrNull { prefix ->
+                voices.filter { it.name.startsWith(prefix) }.minByOrNull { if (it.isNetworkConnectionRequired) 1 else 0 }
+            }
+        if (chosen != null) {
+            tts.voice = chosen
+        } else {
+            val r = tts.setLanguage(Locale.UK)
+            if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) tts.setLanguage(Locale.US)
+        }
+        tts.setPitch(0.9f)       // a little deeper
+        tts.setSpeechRate(1.0f)
+    }
+
+    fun currentVoiceName(): String = runCatching { tts.voice?.name }.getOrNull().orEmpty()
 
     private fun fire(id: String?) {
         val cb = id?.let { callbacks.remove(it) } ?: return
@@ -73,4 +115,19 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
         stop()
         tts.shutdown()
     }
+}
+
+/** Friendly label for a TTS voice name like "en-gb-x-rjs-local". */
+fun voiceLabel(name: String): String {
+    val region = when {
+        name.startsWith("en-gb") -> "British"
+        name.startsWith("en-us") -> "American"
+        name.startsWith("en-in") -> "Indian"
+        name.startsWith("en-au") -> "Australian"
+        else -> "English"
+    }
+    val code = name.removePrefix("en-").substringAfter("-x-", name).substringBefore("-")
+    val jarvis = name.startsWith("en-gb-x-rjs") || name.startsWith("en-gb-x-gbd") || name.startsWith("en-gb-x-gbb")
+    val net = if (name.contains("network")) " · online" else ""
+    return "$region · $code$net" + if (jarvis) " · Jarvis-like" else ""
 }
