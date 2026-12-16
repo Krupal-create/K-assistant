@@ -42,6 +42,25 @@ object CommandParser {
     private val PANEL_VERB = Regex("""^(?:turn|switch|open|enable|disable|connect|show|start|stop)\b|\b(?:on|off|settings)$""")
     private val BATTERY = Regex("""\bbattery\b""")
     private val SEARCH = Regex("""^(?:search(?:\s+google)?|google|look up|find out)\s+(?:for\s+|about\s+)?(.+)$""")
+    // ---- on-screen control ----
+    private val G_BACK = Regex("""^(?:go\s+)?back$|^previous (?:screen|page)$""")
+    private val G_HOME = Regex("""^(?:go\s+(?:to\s+)?)?home(?:\s+screen)?$""")
+    private val G_RECENTS = Regex("""^(?:show\s+|open\s+)?(?:recent apps|recents|switch apps|app switcher)$""")
+    private val G_NOTIF = Regex("""^(?:open\s+|show\s+|pull down\s+)?(?:my\s+|the\s+)?notifications?(?:\s+panel)?$""")
+    private val G_QS = Regex("""^(?:open\s+|show\s+)?quick settings$""")
+    private val G_LOCK = Regex("""^lock(?:\s+the)?\s+(?:phone|screen|device)$""")
+    private val G_SHOT = Regex("""^(?:take\s+(?:a\s+)?)?screen ?shot$""")
+    private val SCROLL = Regex("""^(?:scroll|swipe|move|go)\s+(up|down|left|right)(?:\s+.*)?$""")
+    private val NEXT_ITEM = Regex("""^(?:next|show next)\s+(?:video|reel|short|post|story|one)$""")
+    private val PREV_ITEM = Regex("""^(?:previous|last)\s+(?:video|reel|short|post|story|one)$""")
+    private val TAP = Regex("""^(?:tap|click|press|select|hit|touch)\s+(?:on\s+)?(?:the\s+)?(.+?)(?:\s+button)?$""")
+    private val TYPE = Regex("""^(?:type|write|enter text)\s+(.+)$""")
+    private val SEARCH_HERE = Regex("""^search\s+(?:for\s+)?(.+?)\s+(?:here|in this app|in the app|on this page)$""")
+    private val M_PAUSE = Regex("""^(?:pause|stop)(?:\s+(?:the\s+)?(?:music|song|video|playback|audio))?$""")
+    private val M_PLAY = Regex("""^(?:play|resume|continue)(?:\s+(?:the\s+)?(?:music|song|video|playback))?$""")
+    private val M_NEXT = Regex("""^(?:next|skip)(?:\s+(?:song|track))?$|^(?:play\s+)?next\s+(?:song|track)$""")
+    private val M_PREV = Regex("""^(?:previous|last)\s+(?:song|track)$""")
+
     private val OPEN = Regex("""^(?:open|launch|start|run|go to|show)\s+(?:the\s+|my\s+)?(.+?)(?:\s+app)?$""")
 
     fun normalize(raw: String): String {
@@ -62,7 +81,11 @@ object CommandParser {
         val t = normalize(raw)
         if (t.isBlank()) return Command.Unknown(raw)
 
+        if (M_PAUSE.matches(t) && t != "stop") return Command.Media(MediaKey.PAUSE)
         if (CANCEL.matches(t)) return Command.Cancel
+        if (M_PLAY.matches(t)) return Command.Media(MediaKey.PLAY)
+        if (M_NEXT.matches(t)) return Command.Media(MediaKey.NEXT)
+        if (M_PREV.matches(t)) return Command.Media(MediaKey.PREVIOUS)
         if (TIME.matches(t)) return Command.TellTime
         if (DATE.matches(t)) return Command.TellDate
 
@@ -78,6 +101,8 @@ object CommandParser {
         }
         SMS_BARE.matchEntire(t)?.let { return Command.Sms(name(it.groupValues[1]), "") }
         CALL.matchEntire(t)?.let { return Command.Call(name(it.groupValues[1])) }
+        TYPE.matchEntire(t)?.let { return Command.TypeText(original(raw, it.groupValues[1])) }
+        SEARCH_HERE.matchEntire(t)?.let { return Command.SearchInApp(it.groupValues[1].trim()) }
 
         if (TORCH.containsMatchIn(t)) return Command.Flashlight(on = !OFF.containsMatchIn(t))
 
@@ -97,6 +122,27 @@ object CommandParser {
         YT_2.matchEntire(t)?.let { return Command.YouTube(it.groupValues[1].trim()) }
         if (CAMERA.containsMatchIn(t)) return Command.OpenCamera(selfie = SELFIE.containsMatchIn(t))
         panel(t)?.let { return Command.OpenPanel(it) }
+        if (G_BACK.matches(t)) return Command.Global(GlobalAct.BACK)
+        if (G_HOME.matches(t)) return Command.Global(GlobalAct.HOME)
+        if (G_RECENTS.matches(t)) return Command.Global(GlobalAct.RECENTS)
+        if (G_NOTIF.matches(t)) return Command.Global(GlobalAct.NOTIFICATIONS)
+        if (G_QS.matches(t)) return Command.Global(GlobalAct.QUICK_SETTINGS)
+        if (G_LOCK.matches(t)) return Command.Global(GlobalAct.LOCK)
+        if (G_SHOT.matches(t)) return Command.Global(GlobalAct.SCREENSHOT)
+        SCROLL.matchEntire(t)?.let {
+            val finger = it.groupValues[1]
+            // "swipe up" moves the finger up = content scrolls down
+            val dir = when (finger) {
+                "up" -> if (t.startsWith("swipe")) Dir.DOWN else Dir.UP
+                "down" -> if (t.startsWith("swipe")) Dir.UP else Dir.DOWN
+                "left" -> if (t.startsWith("swipe")) Dir.RIGHT else Dir.LEFT
+                else -> if (t.startsWith("swipe")) Dir.LEFT else Dir.RIGHT
+            }
+            return Command.Scroll(dir)
+        }
+        if (NEXT_ITEM.matches(t)) return Command.Scroll(Dir.DOWN)
+        if (PREV_ITEM.matches(t)) return Command.Scroll(Dir.UP)
+        TAP.matchEntire(t)?.let { return Command.Tap(it.groupValues[1].trim()) }
         if (BATTERY.containsMatchIn(t)) return Command.Battery
         SEARCH.matchEntire(t)?.let { return Command.WebSearch(it.groupValues[1].trim()) }
         PLAY.matchEntire(t)?.let { return Command.YouTube(it.groupValues[1].trim()) }

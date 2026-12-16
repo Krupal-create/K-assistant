@@ -48,13 +48,21 @@ class ActionExecutor(
                 is Command.SetTimer -> setTimer(cmd.seconds)
                 is Command.Volume -> volume(cmd.direction)
                 is Command.Navigate -> navigate(cmd.place)
-                is Command.WebSearch -> webSearch(cmd.query)
+                is Command.WebSearch -> {
+                    val c = ScreenControl.forContext(activity, cmd)
+                    if (c is Command.SearchInApp) screen(c) else webSearch(cmd.query)
+                }
                 is Command.YouTube -> youtube(cmd.query)
                 is Command.OpenCamera -> camera(cmd.selfie)
                 Command.TellTime -> Outcome.Done("It's ${SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date())}.")
                 Command.TellDate -> Outcome.Done("Today is ${SimpleDateFormat("EEEE, d MMMM", Locale.ENGLISH).format(Date())}.")
                 Command.Battery -> battery()
                 is Command.OpenPanel -> panel(cmd.panel)
+                is Command.Global, is Command.Scroll, is Command.Tap, is Command.TypeText, is Command.SearchInApp -> screen(cmd)
+                is Command.Media -> {
+                    val key = cmd.key
+                    Outcome.Done("", after = { ScreenControl.media(activity.applicationContext, key) })
+                }
                 is Command.Say -> Outcome.Done(cmd.text)
                 is Command.NeedMoreInfo -> Outcome.Done(cmd.prompt)
                 Command.Cancel -> Outcome.Done("Okay.")
@@ -194,6 +202,8 @@ class ActionExecutor(
             .map { it to TextUtil.matchScore(TextUtil.norm(it.loadLabel(pm).toString()).replace(" ", ""), target) }
             .minByOrNull { it.second }
         if (best == null || best.second >= TextUtil.NO_MATCH) {
+            // Not an app: maybe it's a button or tab on screen ("open comments", "open settings tab").
+            if (ScreenControl.enabled && ScreenControl.currentApp(activity) != null) return screen(Command.Tap(name))
             return Outcome.Done("I couldn't find an app called $name.")
         }
         val info = best.first.activityInfo
@@ -203,6 +213,21 @@ class ActionExecutor(
             .addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         if (!launch(intent)) return Outcome.Done("I couldn't open $name.")
         return Outcome.Done("Opening ${best.first.loadLabel(pm)}.")
+    }
+
+    // ---------- The app on screen ----------
+
+    /** Closes K's popup, then performs the action inside the app underneath. */
+    private fun screen(cmd: Command): Outcome {
+        if (!ScreenControl.enabled) {
+            val ctx = activity.applicationContext
+            return Outcome.Done(
+                "To control apps I need Accessibility access, sir. Turn on K in the list I'm opening.",
+                after = { ScreenControl.openAccessibilitySettings(ctx) },
+            )
+        }
+        val ctx = activity.applicationContext
+        return Outcome.Done("", after = { ScreenControl.perform(ctx, cmd, 650) })
     }
 
     // ---------- Device ----------

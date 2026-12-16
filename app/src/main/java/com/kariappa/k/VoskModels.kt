@@ -25,7 +25,7 @@ object VoskModels {
     private fun speakerDir(ctx: Context) = File(ctx.filesDir, "vosk-spk")
     private fun ready(dir: File) = File(dir, ".ready").exists()
 
-    fun isReady(ctx: Context) = ready(speechDir(ctx)) && ready(speakerDir(ctx))
+    fun isReady(ctx: Context) = ready(speechDir(ctx))
     fun path(ctx: Context): String = speechDir(ctx).absolutePath
     fun speakerPath(ctx: Context): String = speakerDir(ctx).absolutePath
 
@@ -40,7 +40,7 @@ object VoskModels {
             var ok = false
             for (url in SPEECH_URLS) {
                 try {
-                    fetchAndUnpack(ctx, url, speechDir(ctx)) { onProgress(it * 75 / 100) }
+                    fetchAndUnpack(ctx, url, speechDir(ctx), onProgress)
                     ok = true
                     break
                 } catch (e: Exception) {
@@ -48,9 +48,6 @@ object VoskModels {
                 }
             }
             if (!ok) throw last ?: IOException("Download failed")
-        }
-        if (!ready(speakerDir(ctx))) {
-            fetchAndUnpack(ctx, SPEAKER_URL, speakerDir(ctx)) { onProgress(75 + it * 25 / 100) }
         }
         withContext(Dispatchers.Main) { onProgress(100) }
     }

@@ -80,6 +80,7 @@ class AssistantActivity : ComponentActivity() {
     private var busyRetries = 0
     private var preferOffline = true
     private var listenStartedAt = 0L
+    private var createdAt = 0L
     private val history = mutableListOf<Pair<String, String>>()
 
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -96,6 +97,7 @@ class AssistantActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         isAlive = true
+        createdAt = System.currentTimeMillis()
         showOverLockScreen()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -123,6 +125,9 @@ class AssistantActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        getSystemService(NotificationManager::class.java)?.cancel(WakeWordService.ALERT_ID)
+        // On the lock screen K can be opened twice at once (direct + full-screen alert): ignore the duplicate.
+        if (System.currentTimeMillis() - createdAt < 2500 && intent.getStringExtra(EXTRA_TEXT) == null) return
         // Called again while open ("Hey K" / tile / gesture): start fresh.
         pendingConfirm = null
         confirmQuestion = null

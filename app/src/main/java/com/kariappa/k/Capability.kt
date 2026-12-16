@@ -23,12 +23,13 @@ enum class Capability(
     OPEN_APPS("Open apps", "“Open Instagram”", "open apps"),
     FLASHLIGHT("Flashlight", "“Turn on the torch”", "use the flashlight"),
     ALARMS("Alarms & timers", "“Wake me up at 6:30 am”, “Timer for 10 minutes”", "set alarms or timers"),
-    VOLUME("Volume", "“Volume up”, “Mute”", "change the volume"),
+    VOLUME("Volume & media", "“Volume up”, “Pause”, “Next song”", "change the volume or media"),
     NAVIGATION("Maps", "“Navigate to Madikeri”", "start navigation"),
     SEARCH("Google & YouTube", "“Search coffee prices today”, “Play lo-fi on YouTube”", "search the web"),
     CAMERA("Camera", "“Take a selfie”", "open the camera"),
     PANELS("Wi-Fi, Bluetooth & data", "“Turn on Wi-Fi” opens the quick panel", "open settings panels"),
     INFO("Time, date & battery", "“What's the time?”, “Battery level”", "read phone info"),
+    SCREEN("Control apps on screen", "“Scroll down”, “Tap Subscribe”, “Search Arijit songs”, “Go back”", "control the screen"),
     AI("AI fallback (Groq)", "Anything K doesn't know goes to the AI. Needs internet and a key.", "use the AI brain"),
 }
 
@@ -60,7 +61,7 @@ class KPrefs(context: Context) {
         set(v) = sp.edit().putString("voice_profile", v?.let { VoiceId.encode(it) }).apply()
 
     var voiceLock: Boolean
-        get() = sp.getBoolean("voice_lock", true)
+        get() = sp.getBoolean("voice_lock", false)
         set(v) = sp.edit().putBoolean("voice_lock", v).apply()
 
     /** Cosine-similarity needed to accept a "Hey K" as you (0.30 loose … 0.85 strict). */
@@ -76,6 +77,17 @@ class KPrefs(context: Context) {
     var lastVoiceScore: Float
         get() = sp.getFloat("last_voice_score", -1f)
         set(v) = sp.edit().putFloat("last_voice_score", v).apply()
+
+    // ---- Floating K button ----
+    var bubble: Boolean
+        get() = sp.getBoolean("bubble", true)
+        set(v) = sp.edit().putBoolean("bubble", v).apply()
+    var bubbleX: Int
+        get() = sp.getInt("bubble_x", -1)
+        set(v) = sp.edit().putInt("bubble_x", v).apply()
+    var bubbleY: Int
+        get() = sp.getInt("bubble_y", -1)
+        set(v) = sp.edit().putInt("bubble_y", v).apply()
 
     // ---- Security & voice ----
     var faceLock: Boolean

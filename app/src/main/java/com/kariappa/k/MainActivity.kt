@@ -202,10 +202,9 @@ class MainActivity : FragmentActivity() {
         val battery: Boolean,
         val modelReady: Boolean,
         val wake: Boolean,
-        val trained: Boolean,
-        val voiceLock: Boolean,
-        val consistency: Float,
-        val lastScore: Float,
+        val accessibility: Boolean,
+        val fullScreen: Boolean,
+        val bubble: Boolean,
         val faceLock: Boolean,
         val voices: List<String>,
         val currentVoice: String,
@@ -220,10 +219,10 @@ class MainActivity : FragmentActivity() {
         battery = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
         modelReady = VoskModels.isReady(this),
         wake = prefs.wakeEnabled,
-        trained = prefs.voiceProfile != null,
-        voiceLock = prefs.voiceLock,
-        consistency = prefs.voiceConsistency,
-        lastScore = prefs.lastVoiceScore,
+        accessibility = ScreenControl.enabled,
+        fullScreen = Build.VERSION.SDK_INT < 34 ||
+            getSystemService(android.app.NotificationManager::class.java).canUseFullScreenIntent(),
+        bubble = prefs.bubble,
         faceLock = prefs.faceLock,
         voices = speaker.englishVoices().map { it.name },
         currentVoice = speaker.currentVoiceName(),
@@ -239,7 +238,6 @@ class MainActivity : FragmentActivity() {
         val scope = rememberCoroutineScope()
         var downloading by remember { mutableStateOf(false) }
         var progress by remember { mutableIntStateOf(0) }
-        var threshold by remember { mutableFloatStateOf(prefs.voiceThreshold) }
         var groqKey by remember { mutableStateOf(prefs.groqKey) }
         var groqModel by remember { mutableStateOf(prefs.groqModel) }
 
@@ -257,7 +255,7 @@ class MainActivity : FragmentActivity() {
                 Image(painterResource(R.drawable.k_logo), contentDescription = "K", modifier = Modifier.size(84.dp))
             }
             Text(
-                "Say “Hey K”, sir.",
+                "Say “Hey K” or “Hi K”",
                 color = White, fontSize = 30.sp, fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
             )
@@ -287,8 +285,8 @@ class MainActivity : FragmentActivity() {
                     "Voice models",
                     when {
                         downloading -> "Downloading… $progress%"
-                        s.modelReady -> "Offline “Hey K” + Voice ID models ready"
-                        else -> "Free offline models, about 50 MB (use Wi-Fi)"
+                        s.modelReady -> "Offline “Hey K” detector ready"
+                        else -> "Free offline model, about 36 MB (use Wi-Fi)"
                     },
                     s.modelReady,
                     if (downloading) null else "Download",
@@ -315,44 +313,17 @@ class MainActivity : FragmentActivity() {
                 SetupRow("No battery restrictions", "Stops Android from killing the listener", s.battery, "Open") {
                     open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                 }
-            }
-
-            // ---- Voice ID ----
-            Section("Voice ID") {
-                SetupRow(
-                    "Train my voice",
-                    if (s.trained) "Trained · consistency ${"%.2f".format(s.consistency)}" else "Say “Hey K” 5 times so K knows it's you",
-                    if (s.trained) true else false,
-                    if (s.modelReady) (if (s.trained) "Retrain" else "Train") else null,
-                    showActionWhenDone = true,
-                ) {
-                    startActivity(Intent(this@MainActivity, VoiceEnrollActivity::class.java))
-                }
                 Divider()
-                ToggleRow(
-                    "Only respond to my voice",
-                    if (s.trained) "Others saying “Hey K” are ignored" else "Train your voice first",
-                    s.voiceLock && s.trained,
-                    enabled = s.trained,
-                ) { prefs.voiceLock = it; tick++ }
-                if (s.trained && s.voiceLock) {
-                    Text(
-                        "Strictness: ${"%.2f".format(threshold)}" +
-                            if (s.lastScore >= 0) "   ·   your last “Hey K” scored ${"%.2f".format(s.lastScore)}" else "",
-                        style = MaterialTheme.typography.bodySmall, color = Muted,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                    Slider(
-                        value = threshold,
-                        onValueChange = { threshold = it },
-                        onValueChangeFinished = { prefs.voiceThreshold = threshold },
-                        valueRange = 0.30f..0.85f,
-                        colors = SliderDefaults.colors(thumbColor = Orange, activeTrackColor = Orange),
-                    )
-                    Text(
-                        "Raise it if others can wake K. Lower it if K ignores you. Set it a little below your usual score.",
-                        style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(bottom = 8.dp),
-                    )
+                SetupRow(
+                    "Control apps (Accessibility)",
+                    "Lets K scroll, tap and type inside apps. If it's greyed out: App info → ⋮ → Allow restricted settings",
+                    s.accessibility, "Open",
+                ) { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                if (Build.VERSION.SDK_INT >= 34) {
+                    Divider()
+                    SetupRow("Show on lock screen", "Lets “Hey K” wake the screen and open K while locked", s.fullScreen, "Open") {
+                        open(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")))
+                    }
                 }
             }
 
@@ -372,6 +343,13 @@ class MainActivity : FragmentActivity() {
                     if (on) WakeWordService.start(this@MainActivity) else WakeWordService.stop(this@MainActivity)
                     tick++
                 }
+                Divider()
+                ToggleRow(
+                    "Floating K button",
+                    if (s.overlay) "Tap it to talk, long-press to open K, drag to move" else "Allow “Display over other apps” first",
+                    s.bubble,
+                    enabled = s.overlay,
+                ) { prefs.bubble = it; WakeWordService.refresh(this@MainActivity); tick++ }
             }
 
             // ---- K's voice ----
@@ -480,7 +458,10 @@ class MainActivity : FragmentActivity() {
                 listOf(
                     "Hey K… call Amma",
                     "Message Ravi saying I'll be late",
-                    "Open Instagram",
+                    "Open YouTube… search Arijit songs… scroll down… tap the first video",
+                    "Open Instagram… next reel… go back",
+                    "Type good morning… tap Send",
+                    "Pause / play / next song",
                     "Turn on the torch",
                     "Wake me up at 6:30 am",
                     "Navigate to Madikeri",
