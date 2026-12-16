@@ -152,7 +152,6 @@ object ScreenControl {
         (n.text?.toString()?.takeIf { it.isNotBlank() } ?: n.contentDescription?.toString() ?: "")
             .lowercase().trim()
 
-    /** Taps the on-screen element whose text or description best matches [target]. */
     private val ORDINALS = mapOf(
         "first" to 0, "1st" to 0, "second" to 1, "2nd" to 1, "third" to 2, "3rd" to 2,
         "fourth" to 3, "4th" to 3, "fifth" to 4, "5th" to 4, "last" to -1,
@@ -176,6 +175,7 @@ object ScreenControl {
         ) "Opened the $target" else "Couldn't tap it"
     }
 
+    /** Taps the on-screen element whose text or description best matches [target]. */
     fun tap(s: AccessibilityService, target: String): String {
         val root = s.rootInActiveWindow ?: return "I can't see the screen"
         val t = TextUtil.norm(target)

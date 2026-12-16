@@ -33,6 +33,8 @@ class AssistantActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_FROM_WAKE = "from_wake"
+        /** A command already heard by the background listener (ACTIVE mode). */
+        const val EXTRA_TEXT = "text"
 
         @Volatile
         var isAlive = false
@@ -110,7 +112,7 @@ class AssistantActivity : ComponentActivity() {
         recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply { setRecognitionListener(listener) }
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            greetAndListen()
+            start(intent)
         } else {
             micPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
@@ -120,11 +122,22 @@ class AssistantActivity : ComponentActivity() {
         super.onNewIntent(intent)
         getSystemService(NotificationManager::class.java)?.cancel(WakeWordService.ALERT_ID)
         // On the lock screen K can be opened twice at once (direct + full-screen alert): ignore the duplicate.
-        if (System.currentTimeMillis() - createdAt < 2500) return
+        if (System.currentTimeMillis() - createdAt < 2500 && intent.getStringExtra(EXTRA_TEXT) == null) return
         pendingConfirm = null
         confirmQuestion = null
         missedOnce = false
-        greetAndListen()
+        start(intent)
+    }
+
+    /** Run a command the background listener already heard, or greet and listen. */
+    private fun start(i: Intent?) {
+        val text = i?.getStringExtra(EXTRA_TEXT)
+        if (!text.isNullOrBlank()) {
+            heard = text
+            onCommand(text)
+        } else {
+            greetAndListen()
+        }
     }
 
     private fun greetAndListen() {
@@ -151,7 +164,7 @@ class AssistantActivity : ComponentActivity() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
         })
         // Safety net: if the recognizer silently hangs, start it again.
@@ -189,7 +202,9 @@ class AssistantActivity : ComponentActivity() {
         override fun onResults(results: Bundle?) {
             if (!listeningActive) return
             listeningActive = false
-            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            val alts = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+            // Several guesses: prefer the one that is a real command (more precise than always taking the first).
+            val text = if (confirming) alts.firstOrNull().orEmpty() else CommandParser.best(alts)
             if (text.isBlank()) {
                 listeningActive = true
                 onRecognitionError(SpeechRecognizer.ERROR_NO_MATCH)

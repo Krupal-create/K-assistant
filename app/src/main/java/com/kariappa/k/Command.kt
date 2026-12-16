@@ -2,6 +2,10 @@ package com.kariappa.k
 
 enum class VolumeDir { UP, DOWN, MUTE, UNMUTE, MAX }
 enum class Panel { WIFI, BLUETOOTH, INTERNET, SETTINGS }
+enum class GlobalAct { BACK, HOME, RECENTS, NOTIFICATIONS, QUICK_SETTINGS, LOCK, SCREENSHOT }
+/** Direction the CONTENT should move: DOWN = see what's below (finger swipes up). */
+enum class Dir { UP, DOWN, LEFT, RIGHT }
+enum class MediaKey { PLAY_PAUSE, PLAY, PAUSE, NEXT, PREVIOUS }
 
 
 /** What the user asked for, after parsing (offline rules or AI). */
@@ -22,6 +26,14 @@ sealed interface Command {
     data object TellDate : Command
     data object Battery : Command
     data class OpenPanel(val panel: Panel) : Command
+
+    // ---- Controlling whatever app is on screen (needs K's Accessibility service) ----
+    data class Global(val act: GlobalAct) : Command
+    data class Scroll(val dir: Dir) : Command
+    data class Tap(val target: String) : Command
+    data class TypeText(val text: String) : Command
+    data class SearchInApp(val query: String) : Command
+    data class Media(val key: MediaKey) : Command
 
     /** A spoken answer from the AI. */
     data class Say(val text: String) : Command
@@ -45,6 +57,8 @@ val Command.capability: Capability?
         is Command.OpenCamera -> Capability.CAMERA
         Command.TellTime, Command.TellDate, Command.Battery -> Capability.INFO
         is Command.OpenPanel -> Capability.PANELS
+        is Command.Global, is Command.Scroll, is Command.Tap, is Command.TypeText, is Command.SearchInApp -> Capability.SCREEN
+        is Command.Media -> Capability.VOLUME
         is Command.Say -> Capability.AI
         is Command.NeedMoreInfo, Command.Cancel, is Command.Unknown -> null
     }

@@ -132,6 +132,8 @@ class MainActivity : ComponentActivity() {
         val wake: Boolean,
         val fullScreen: Boolean,
         val xiaomi: Boolean,
+        val accessibility: Boolean,
+        val bubble: Boolean,
         val voices: List<String>,
         val currentVoice: String,
         val allowed: Map<Capability, Boolean>,
@@ -147,6 +149,8 @@ class MainActivity : ComponentActivity() {
         wake = prefs.wakeEnabled,
         fullScreen = Build.VERSION.SDK_INT < 34 ||
             getSystemService(android.app.NotificationManager::class.java).canUseFullScreenIntent(),
+        accessibility = ScreenControl.enabled,
+        bubble = prefs.bubble,
         xiaomi = Build.MANUFACTURER.lowercase().let { it.contains("xiaomi") || it.contains("redmi") || it.contains("poco") },
         voices = speaker.englishVoices().map { it.name },
         currentVoice = speaker.currentVoiceName(),
@@ -246,6 +250,12 @@ class MainActivity : ComponentActivity() {
                 SetupRow("No battery restrictions", "Stops Android from killing the listener", s.battery, "Open") {
                     open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                 }
+                Divider()
+                SetupRow(
+                    "Control apps (Accessibility)",
+                    "Lets K scroll, tap, type and search inside apps. If it's greyed out: phone Settings → Apps → K → ⋮ → Allow restricted settings",
+                    s.accessibility, "Open",
+                ) { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 if (s.xiaomi) {
                     Divider()
                     SetupRow(
@@ -276,7 +286,7 @@ class MainActivity : ComponentActivity() {
                     subtitle = when {
                         !s.mic -> "Allow the microphone first"
                         !s.modelReady -> "Download the voice models first"
-                        else -> "Always on and offline. The notification shows what K heard."
+                        else -> "After you use K it keeps listening for 10 minutes: just speak, no “Hey K”. Commands work inside the app you opened. The notification shows what K heard."
                     },
                     checked = s.wake,
                     enabled = s.mic && s.modelReady,
@@ -285,6 +295,13 @@ class MainActivity : ComponentActivity() {
                     if (on) WakeWordService.start(this@MainActivity) else WakeWordService.stop(this@MainActivity)
                     tick++
                 }
+                Divider()
+                ToggleRow(
+                    "Floating K button",
+                    if (s.overlay) "Tap to talk, long-press to open K, drag to move" else "Allow “Display over other apps” first",
+                    s.bubble,
+                    enabled = s.overlay,
+                ) { prefs.bubble = it; WakeWordService.refresh(this@MainActivity); tick++ }
             }
 
             // ---- K's voice ----
@@ -378,8 +395,10 @@ class MainActivity : ComponentActivity() {
                 listOf(
                     "Hey K… call Amma",
                     "Message Ravi saying I'll be late",
-                    "Open Instagram",
-                    "Play lo-fi music on YouTube",
+                    "Open YouTube… search Arijit songs… tap the first video",
+                    "Scroll down / next video / go back",
+                    "Open WhatsApp… tap Amma… type I'm coming… tap send",
+                    "Pause / play / next song",
                     "Turn on the torch",
                     "Wake me up at 6:30 am",
                     "Navigate to Madikeri",

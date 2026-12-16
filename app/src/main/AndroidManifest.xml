@@ -86,6 +86,20 @@
             android:name=".WakeTestActivity"
             android:exported="false" />
 
+        <!-- Lets K control the app on screen: scroll, tap, type, go back -->
+        <service
+            android:name=".KAccessibilityService"
+            android:exported="true"
+            android:label="K assistant"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/k_accessibility" />
+        </service>
+
         <!-- Quick Settings tile -->
         <service
             android:name=".KTileService"
