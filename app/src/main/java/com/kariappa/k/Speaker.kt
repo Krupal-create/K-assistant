@@ -16,7 +16,23 @@ import java.util.concurrent.ConcurrentHashMap
  * K's voice. Picks a calm British male voice (Jarvis-style) unless you chose
  * another in settings. `say(text) { ... }` runs the block when K finishes.
  */
-class Speaker(context: Context, private val onReady: (() -> Unit)? = null) : TextToSpeech.OnInitListener {
+class Speaker private constructor(context: Context) : TextToSpeech.OnInitListener {
+
+    companion object {
+        @Volatile private var instance: Speaker? = null
+
+        /** One voice engine for the whole app, started once and kept warm. */
+        fun shared(context: Context): Speaker =
+            instance ?: synchronized(this) { instance ?: Speaker(context.applicationContext).also { instance = it } }
+    }
+
+    private val readyListeners = mutableListOf<() -> Unit>()
+
+    /** Runs [cb] once the voice engine is ready (immediately if it already is). */
+    fun whenReady(cb: () -> Unit) {
+        if (ready) main.post { cb() } else readyListeners += cb
+    }
+
     private val prefs = KPrefs(context)
     private val main = Handler(Looper.getMainLooper())
     private val tts = TextToSpeech(context.applicationContext, this)
@@ -50,7 +66,8 @@ class Speaker(context: Context, private val onReady: (() -> Unit)? = null) : Tex
         ready = true
         queued?.let { (text, cb) -> say(text, cb) }
         queued = null
-        onReady?.let { cb -> main.post { cb() } }
+        readyListeners.forEach { cb -> main.post { cb() } }
+        readyListeners.clear()
     }
 
     /** English voices installed on this phone, best Jarvis-like ones first. */
@@ -111,10 +128,6 @@ class Speaker(context: Context, private val onReady: (() -> Unit)? = null) : Tex
         if (ready) tts.stop()
     }
 
-    fun shutdown() {
-        stop()
-        tts.shutdown()
-    }
 }
 
 /** Friendly label for a TTS voice name like "en-gb-x-rjs-local". */

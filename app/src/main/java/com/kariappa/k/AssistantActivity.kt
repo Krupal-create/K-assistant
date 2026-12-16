@@ -33,6 +33,8 @@ class AssistantActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_FROM_WAKE = "from_wake"
+        /** A command already heard by the background listener (ACTIVE mode). */
+        const val EXTRA_TEXT = "text"
 
         @Volatile
         var isAlive = false
@@ -40,7 +42,7 @@ class AssistantActivity : ComponentActivity() {
 
         private val NO = Regex("""\b(?:no|nope|nah|cancel|stop|don't|do not|wait|beda|illa|nahi)\b""")
         private val YES = Regex("""\b(?:yes|yeah|yep|yup|ya|haan|han|howdu|sure|ok|okay|do it|go ahead|send|call|confirm|correct)\b""")
-        private val GREETINGS = listOf("Yes, sir?", "At your service, sir.", "I'm listening.", "How can I help, sir?", "Go ahead, sir.")
+        private val GREETINGS = listOf("Yes, sir?", "Yes?", "Sir?", "Go ahead.")
         private val GOODBYE = Regex("""^(?:thanks?|thank you|that's all|nothing|no thanks|bye|goodbye|ok thanks)\b""")
     }
 
@@ -60,6 +62,9 @@ class AssistantActivity : ComponentActivity() {
     /** Set when K asked you to unlock the phone; K closes after you unlock. */
     var awaitingUnlock = false
 
+    /** Set when an action opened another app; K then steps aside (but stays in ACTIVE mode). */
+    var launchedApp = false
+
     private lateinit var prefs: KPrefs
     private lateinit var speaker: Speaker
     private lateinit var executor: ActionExecutor
@@ -73,6 +78,8 @@ class AssistantActivity : ComponentActivity() {
     private var pendingRetry: (() -> Outcome)? = null
     private var missedOnce = false
     private var busyRetries = 0
+    private var preferOffline = true
+    private var listenStartedAt = 0L
     private val history = mutableListOf<Pair<String, String>>()
 
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -96,7 +103,7 @@ class AssistantActivity : ComponentActivity() {
         WakeWordService.pause(this) // free the mic for the full recognizer
 
         prefs = KPrefs(this)
-        speaker = Speaker(this)
+        speaker = Speaker.shared(this)
         executor = ActionExecutor(this, prefs)
 
         setContent { KTheme { ListeningScreen(this) } }
@@ -108,7 +115,7 @@ class AssistantActivity : ComponentActivity() {
         recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply { setRecognitionListener(listener) }
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            greetAndListen()
+            start(intent)
         } else {
             micPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
@@ -121,7 +128,19 @@ class AssistantActivity : ComponentActivity() {
         confirmQuestion = null
         missedOnce = false
         followUp = false
-        greetAndListen()
+        launchedApp = false
+        start(intent)
+    }
+
+    /** Either run the command the background listener already heard, or greet and listen. */
+    private fun start(i: Intent?) {
+        val text = i?.getStringExtra(EXTRA_TEXT)
+        if (!text.isNullOrBlank()) {
+            heard = text
+            onCommand(text)
+        } else {
+            greetAndListen()
+        }
     }
 
     private fun greetAndListen() {
@@ -141,9 +160,12 @@ class AssistantActivity : ComponentActivity() {
         confirming = confirm
         if (!confirm) heard = ""
         phase = if (confirm) Phase.CONFIRM else Phase.LISTENING
-        listeningActive = true
         rec.cancel()
+        listeningActive = true
+        listenStartedAt = System.currentTimeMillis()
         rec.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            // On-device recognition is much faster when the offline English pack is installed.
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
@@ -153,6 +175,14 @@ class AssistantActivity : ComponentActivity() {
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L)
         })
+        // Watchdog: if the recognizer silently hangs, restart it.
+        val started = listenStartedAt
+        handler.postDelayed({
+            if (listeningActive && listenStartedAt == started) {
+                listeningActive = false
+                startListening(confirming)
+            }
+        }, 15_000)
     }
 
     private fun stopRecognizer() {
@@ -197,14 +227,22 @@ class AssistantActivity : ComponentActivity() {
     }
 
     private fun onRecognitionError(error: Int) {
-        if (!listeningActive) return // errors from a session we already cancelled
+        // ERROR_CLIENT comes from the session we just cancelled. Ignore it completely,
+        // otherwise the NEW session's result gets thrown away (old "opens but does nothing" bug).
+        if (error == SpeechRecognizer.ERROR_CLIENT) return
+        if (!listeningActive) return
         listeningActive = false
         level = 0f
         when (error) {
-            SpeechRecognizer.ERROR_CLIENT -> Unit
+            11, 12, 13 -> { // server disconnected / language not supported / language pack unavailable offline
+                if (preferOffline) {
+                    preferOffline = false
+                    startListening(confirming)
+                } else finishWith("Speech recognition isn't working right now, sir.")
+            }
             SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> when {
                 confirming -> finishWith("Alright, I'll leave it.")
-                followUp -> closeQuietly()          // conversation over
+                followUp -> closeQuietly()          // conversation over; background listener takes over
                 !missedOnce -> {
                     missedOnce = true
                     reply = "Sorry sir, I didn't catch that."
@@ -279,7 +317,7 @@ class AssistantActivity : ComponentActivity() {
 
     private fun handle(o: Outcome) {
         when (o) {
-            is Outcome.Done -> finishWith(o.speech, o.closeAfter, o.after)
+            is Outcome.Done -> finishWith(o.speech, o.closeAfter, o.after, keepListening = true)
             is Outcome.NeedsConfirm -> {
                 pendingConfirm = o.action
                 confirmQuestion = o.question
@@ -325,14 +363,25 @@ class AssistantActivity : ComponentActivity() {
         finishWith("Very well, cancelled.")
     }
 
-    private fun finishWith(text: String, close: Boolean = true, after: (() -> Unit)? = null) {
+    /**
+     * Speak [text], run [after]. Then:
+     *  • if another app was opened (or a call started) → step aside; the background listener stays active 10 min
+     *  • if [keepListening] → keep listening for your next command right here
+     *  • otherwise close.
+     */
+    private fun finishWith(text: String, close: Boolean = true, after: (() -> Unit)? = null, keepListening: Boolean = false) {
         stopRecognizer()
         reply = text
         phase = Phase.SPEAKING
         speaker.say(text) {
-            phase = Phase.DONE
             after?.invoke()
-            if (close && !awaitingUnlock) handler.postDelayed({ if (!isFinishing) finish() }, 700)
+            when {
+                awaitingUnlock -> { phase = Phase.DONE }
+                launchedApp || after != null -> { phase = Phase.DONE; handler.postDelayed({ if (!isFinishing) finish() }, 300) }
+                keepListening && close -> { followUp = true; missedOnce = true; startListening() }
+                close -> { phase = Phase.DONE; handler.postDelayed({ if (!isFinishing) finish() }, 500) }
+                else -> { phase = Phase.DONE }
+            }
         }
     }
 
@@ -358,7 +407,7 @@ class AssistantActivity : ComponentActivity() {
         handler.removeCallbacksAndMessages(null)
         recognizer?.destroy()
         recognizer = null
-        if (::speaker.isInitialized) speaker.shutdown()
+        if (::speaker.isInitialized) speaker.stop()
         WakeWordService.resume(this)
         super.onDestroy()
     }

@@ -98,7 +98,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = KPrefs(this)
-        speaker = Speaker(this) { tick += 1 }
+        speaker = Speaker.shared(this)
+        speaker.whenReady { tick += 1 }
         unlocked = !prefs.faceLock
         enableEdgeToEdge()
         setContent {
@@ -127,11 +128,6 @@ class MainActivity : FragmentActivity() {
         if (prefs.wakeEnabled && !WakeWordService.isRunning && granted(Manifest.permission.RECORD_AUDIO) && VoskModels.isReady(this)) {
             WakeWordService.start(this)
         }
-    }
-
-    override fun onDestroy() {
-        speaker.shutdown()
-        super.onDestroy()
     }
 
     // ---------------- Face lock ----------------
@@ -367,7 +363,7 @@ class MainActivity : FragmentActivity() {
                     subtitle = when {
                         !s.mic -> "Allow the microphone first"
                         !s.modelReady -> "Download the voice models first"
-                        else -> "Always on and offline. A notification shows while K listens."
+                        else -> "Always on and offline. After you use K, it stays active for 10 minutes: just speak, no “Hey K” needed. The notification shows what K heard."
                     },
                     checked = s.wake,
                     enabled = s.mic && s.modelReady,

@@ -11,7 +11,7 @@ import kotlin.math.sqrt
 object VoiceId {
 
     /** Phrases accepted as the wake word (same as the detector grammar). */
-    val WAKE = Regex("""\b(?:hey|okay|ok)\s+(?:kay|k)\b""")
+    val WAKE = Regex("""\b(?:hey|hi|okay|ok)\s+(?:kay|k|key|kaye|cay|kei)\b""")
 
     /** Pulls the speaker vector out of a Vosk result JSON, if present. */
     fun speakerVector(json: String?): FloatArray? {

@@ -10,7 +10,7 @@ import java.util.Locale
 object CommandParser {
 
     // ---- clean-up ----
-    private val WAKE_PREFIX = Regex("""^(?:(?:hey|hi|ok|okay)\s+)?(?:k|kay|kei|kaye)\b[\s,]*""")
+    private val WAKE_PREFIX = Regex("""^(?:(?:hey|hi|ok|okay)\s+)?(?:k|kay|kei|kaye|key|cay)\b[\s,]*""")
     private val POLITE = Regex("""^(?:please|can you|could you|would you|will you|i want you to|go ahead and|just)\s+""")
 
     // ---- rules ----

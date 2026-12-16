@@ -97,6 +97,7 @@ class ActionExecutor(
             } else {
                 activity.startActivity(intent)
             }
+            activity.launchedApp = true
             true
         } catch (e: ActivityNotFoundException) {
             false

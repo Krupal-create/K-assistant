@@ -65,7 +65,7 @@ class KPrefs(context: Context) {
 
     /** Cosine-similarity needed to accept a "Hey K" as you (0.30 loose … 0.85 strict). */
     var voiceThreshold: Float
-        get() = sp.getFloat("voice_threshold", 0.55f)
+        get() = sp.getFloat("voice_threshold", 0.45f)
         set(v) = sp.edit().putFloat("voice_threshold", v).apply()
 
     var voiceConsistency: Float

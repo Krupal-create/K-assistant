@@ -142,14 +142,18 @@ class VoiceEnrollActivity : ComponentActivity(), RecognitionListener {
     private fun finishEnrollment() {
         stopMic()
         val profile = VoiceId.average(samples)
-        val sims = samples.map { VoiceId.cosine(it, profile) }
+        // Leave-one-out: how well does each sample match the OTHER four? This is a fair
+        // preview of real-life scores, so the threshold isn't set too strict.
+        val sims = samples.indices.map { i ->
+            VoiceId.cosine(samples[i], VoiceId.average(samples.filterIndexed { j, _ -> j != i }))
+        }
         val consistency = sims.average().toFloat()
         val prefs = KPrefs(this)
         prefs.voiceProfile = profile
         prefs.voiceConsistency = consistency
         prefs.voiceLock = true
         // Accept anything a bit below your weakest sample; never too loose or too strict.
-        prefs.voiceThreshold = (sims.min() - 0.12f).coerceIn(0.35f, 0.75f)
+        prefs.voiceThreshold = (sims.min() - 0.10f).coerceIn(0.25f, 0.65f)
         done = true
         status = "Voice saved"
         hint = "K will now wake only for your voice. Consistency: ${"%.2f".format(consistency)}. " +
