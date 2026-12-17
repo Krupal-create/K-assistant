@@ -25,7 +25,20 @@ object ScreenControl {
     val enabled: Boolean get() = KAccessibilityService.instance != null
 
     fun isScreenCommand(c: Command) =
-        c is Command.Global || c is Command.Scroll || c is Command.Tap || c is Command.TypeText || c is Command.SearchInApp
+        c is Command.Global || c is Command.Scroll || c is Command.Tap || c is Command.TypeText ||
+            c is Command.SearchInApp || c is Command.LongPress || c == Command.Submit
+
+    private val DESTRUCTIVE = Regex(
+        """\b(?:delete|remove|trash|bin|discard|erase|clear|wipe|uninstall|sign out|log ?out|block|report|unfriend|unfollow|pay|transfer|archive)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** Things that can't easily be undone (delete, remove, clear, uninstall, sign out, pay…): K asks first. */
+    fun isDestructive(c: Command): Boolean = when (c) {
+        is Command.Tap -> DESTRUCTIVE.containsMatchIn(c.target)
+        is Command.LongPress -> false
+        else -> false
+    }
 
     /** The app you're using right now, or null if you're on the home screen / in K. */
     fun currentApp(ctx: Context): String? {
@@ -85,6 +98,8 @@ object ScreenControl {
                     is Command.Scroll -> scroll(s, cmd.dir)
                     is Command.Tap -> tap(s, cmd.target)
                     is Command.TypeText -> type(s, cmd.text)
+                    is Command.LongPress -> longPress(s, cmd.target)
+                    Command.Submit -> submitFocused(s)
                     is Command.SearchInApp -> { searchInApp(s, cmd.query, done); return@postDelayed }
                     else -> "Not a screen command"
                 }
@@ -111,17 +126,38 @@ object ScreenControl {
     }
 
     private fun scroll(s: AccessibilityService, dir: Dir): String {
+        val word = dir.name.lowercase()
+        val root = s.rootInActiveWindow
+
+        // 1) Ask the app to scroll its main list (YouTube feed, Gmail inbox, chats…). Most reliable.
+        val vertical = dir == Dir.UP || dir == Dir.DOWN
+        val forward = dir == Dir.DOWN || dir == Dir.RIGHT
+        val candidates = nodes(root)
+            .filter { it.isScrollable && it.isVisibleToUser }
+            .map { n -> n to Rect().also { n.getBoundsInScreen(it) } }
+            .filter { (_, r) -> if (vertical) r.height() > r.width() * 0.6f else r.width() > r.height() }
+            .sortedByDescending { (_, r) -> r.width().toLong() * r.height() }
+        for ((node, _) in candidates.take(3)) {
+            val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+            if (node.performAction(action)) return "Scrolled $word"
+        }
+
+        // 2) Swipe like a finger, only in the part of the screen ABOVE K's panel.
         val dm = s.resources.displayMetrics
         val w = dm.widthPixels.toFloat()
         val h = dm.heightPixels.toFloat()
-        // Finger moves opposite to the content direction.
+        val topLimit = h * 0.14f
+        val panelTop = KPanel.topOnScreen.toFloat()
+        val bottomLimit = (if (panelTop > h * 0.3f) panelTop else h * 0.88f) - 24 * dm.density
+        val span = (bottomLimit - topLimit).coerceAtLeast(h * 0.2f)
         val ok = when (dir) {
-            Dir.DOWN -> swipe(s, w / 2, h * 0.72f, w / 2, h * 0.28f)
-            Dir.UP -> swipe(s, w / 2, h * 0.28f, w / 2, h * 0.72f)
-            Dir.RIGHT -> swipe(s, w * 0.85f, h / 2, w * 0.15f, h / 2)
-            Dir.LEFT -> swipe(s, w * 0.15f, h / 2, w * 0.85f, h / 2)
+            // Finger moves opposite to the content: to see what's below, the finger swipes up.
+            Dir.DOWN -> swipe(s, w / 2, bottomLimit, w / 2, bottomLimit - span * 0.85f, 350)
+            Dir.UP -> swipe(s, w / 2, topLimit, w / 2, topLimit + span * 0.85f, 350)
+            Dir.RIGHT -> swipe(s, w * 0.88f, (topLimit + bottomLimit) / 2, w * 0.12f, (topLimit + bottomLimit) / 2, 300)
+            Dir.LEFT -> swipe(s, w * 0.12f, (topLimit + bottomLimit) / 2, w * 0.88f, (topLimit + bottomLimit) / 2, 300)
         }
-        return if (ok) "Scrolled ${dir.name.lowercase()}" else "Couldn't scroll"
+        return if (ok) "Scrolled $word" else "I couldn't scroll here, Sir"
     }
 
     private fun swipe(s: AccessibilityService, x1: Float, y1: Float, x2: Float, y2: Float, ms: Long = 280): Boolean {
@@ -208,6 +244,29 @@ object ScreenControl {
         return if (tapAt(s, r.exactCenterX(), r.exactCenterY())) "Tapped $target" else "Couldn't tap $target"
     }
 
+    /** Press and hold an element (selects items in Gmail, WhatsApp, Photos… before delete/forward). */
+    fun longPress(s: AccessibilityService, target: String): String {
+        val root = s.rootInActiveWindow ?: return "I can't see the screen"
+        val t = TextUtil.norm(target)
+        val node = nodes(root).filter { it.isVisibleToUser }.firstOrNull { n ->
+            val l = TextUtil.norm(label(n)); l.isNotEmpty() && (l == t || l.contains(t))
+        } ?: return "I couldn't find “$target” on screen"
+        var c: AccessibilityNodeInfo? = node
+        while (c != null && !c.isLongClickable) c = c.parent
+        if (c?.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) == true) return "Selected $target"
+        val r = Rect().also { node.getBoundsInScreen(it) }
+        val path = Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }
+        val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 900)).build()
+        return if (s.dispatchGesture(g, null, null)) "Selected $target" else "Couldn't press $target"
+    }
+
+    /** Press the keyboard's enter / search / send key in the focused text box. */
+    fun submitFocused(s: AccessibilityService): String {
+        val field = findEditable(s) ?: return "There's no text box to submit, Sir"
+        submit(field)
+        return "Done"
+    }
+
     private fun findEditable(s: AccessibilityService): AccessibilityNodeInfo? {
         val root = s.rootInActiveWindow ?: return null
         root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }?.let { return it }
@@ -290,17 +349,19 @@ object ScreenControl {
         val items = nodes(root)
             .filter { it.isVisibleToUser }
             .mapNotNull { n ->
-                val raw = (n.text?.toString()?.takeIf { it.isNotBlank() } ?: n.contentDescription?.toString() ?: "").trim()
+                val hint = if (n.isEditable) n.hintText?.toString().orEmpty() else ""
+                val raw = (n.text?.toString()?.takeIf { it.isNotBlank() } ?: n.contentDescription?.toString() ?: hint).trim()
                 if (raw.isBlank() || raw.length > 80) return@mapNotNull null
                 val kind = when {
-                    n.isEditable -> "text box"
+                    n.isEditable -> if (hint.isNotBlank() && hint != raw) "text box: $hint" else "text box"
+                    n.isLongClickable && !n.isClickable -> "item"
                     n.isClickable || n.parent?.isClickable == true -> "button"
                     else -> "text"
                 }
                 "- $raw ($kind)"
             }
             .distinct()
-            .take(70)
+            .take(90)
         return "$appName\n" + items.joinToString("\n")
     }
 

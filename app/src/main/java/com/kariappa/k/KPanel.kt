@@ -37,6 +37,13 @@ import kotlin.math.sqrt
  * Built with plain Android views (very reliable in floating windows).
  */
 class KPanel(private val ctx: Context) {
+    companion object {
+        /** Top edge of K's panel on screen (px), or 0 when hidden. Gestures stay above it. */
+        @Volatile
+        var topOnScreen = 0
+            private set
+    }
+
     private val wm = ctx.getSystemService(WindowManager::class.java)
     private val main = Handler(Looper.getMainLooper())
     private val dp = ctx.resources.displayMetrics.density
@@ -78,6 +85,7 @@ class KPanel(private val ctx: Context) {
     }
 
     fun hide() {
+        topOnScreen = 0
         main.removeCallbacksAndMessages(null)
         root?.let { runCatching { wm.removeView(it) } }
         root = null
@@ -186,7 +194,10 @@ class KPanel(private val ctx: Context) {
     private var last = ""
 
     private fun tick() {
-        if (root == null) return
+        val r = root ?: return
+        val loc = IntArray(2)
+        r.getLocationOnScreen(loc)
+        if (r.height > 0) topOnScreen = loc[1] + px(8)
         val phase = KState.phase
         orb.mode = when (phase) {
             KState.Phase.LISTENING, KState.Phase.CONFIRM -> OrbMode.LISTENING

@@ -27,7 +27,7 @@ class KSession(private val ctx: Context, private val onEnded: () -> Unit) {
 
     companion object {
         private const val IDLE_MS = 10 * 60 * 1000L
-        private const val MAX_STEPS = 6
+        private const val MAX_STEPS = 8
         private val NO = Regex("""\b(?:no|nope|nah|cancel|stop|don't|do not|wait|beda|illa|nahi|change)\b""")
         private val YES = Regex("""\b(?:yes|yeah|yep|yup|ya|haan|han|howdu|sure|ok|okay|do it|go ahead|send|call|confirm|correct|open)\b""")
         private val GOODBYE = Regex("""^(?:goodbye|bye|bye k|bye bye|close|close k|stop listening|go to sleep|sleep|that's all|that is all|thank you k|thanks k|dismiss|exit|go away)$""")
@@ -56,6 +56,9 @@ class KSession(private val ctx: Context, private val onEnded: () -> Unit) {
     private var agentSteps = 0
     private var lastHeardAt = 0L
     private var ended = false
+
+    /** True if this conversation was started by YOUR verified voice ("Hey K" + Voice ID). */
+    var voiceVerified = false
 
     // ---------------- Start / end ----------------
 
@@ -341,20 +344,36 @@ class KSession(private val ctx: Context, private val onEnded: () -> Unit) {
                     speak("I've done what I can on this screen, Sir.") { listen() }
                     return
                 }
-                if (r.reply.isNotBlank()) KState.reply = r.reply
-                KState.phase = KState.Phase.THINKING
-                ScreenControl.perform(ctx, r.command, 100) { msg ->
-                    // Give the app a moment to update, then ask the AI for the next step.
-                    main.postDelayed({
-                        if (!ended) aiTurn("STEP DONE: $msg. Continue the task: $agentGoal. If it is complete, reply with action \"done\".")
-                    }, 1300)
+                if (r.confirm || ScreenControl.isDestructive(r.command)) {
+                    // Deleting / removing / clearing… always ask first.
+                    val question = r.reply.ifBlank { "This can't easily be undone. Shall I go ahead, Sir?" }
+                    pendingConfirm = { runStep(r.command, null); Outcome.Done("") }
+                    KState.confirm = question
+                    speak("$question Say yes or no.") { listen(confirm = true) }
+                    return
                 }
+                runStep(r.command, r.reply)
             }
             is AiReply.Finished -> {
                 history += "assistant" to r.reply
                 endTask()
                 speak(r.reply) { listen() }
             }
+        }
+    }
+
+    /** Does one on-screen step, then asks the AI for the next one. */
+    private fun runStep(command: Command, reply: String?) {
+        if (!reply.isNullOrBlank()) KState.reply = reply
+        stopListening()
+        KState.phase = KState.Phase.THINKING
+        ScreenControl.perform(ctx, command, 100) { msg ->
+            // Give the app a moment to update, then ask the AI for the next step.
+            main.postDelayed({
+                if (!ended && agentGoal != null) {
+                    aiTurn("STEP DONE: $msg. Continue the task: $agentGoal. If it is complete, reply with action \"done\".")
+                }
+            }, 1300)
         }
     }
 
@@ -422,6 +441,7 @@ class KSession(private val ctx: Context, private val onEnded: () -> Unit) {
     fun confirmNo(said: String = "") {
         val wasEmail = pendingEmail != null
         clearConfirm()
+        endTask()
         if (wasEmail) speak("Of course. What would you like to change, Sir?") { listen() }
         else speak("Very well, cancelled.") { listen() }
     }

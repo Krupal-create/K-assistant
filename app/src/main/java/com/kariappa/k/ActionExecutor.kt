@@ -59,7 +59,8 @@ class ActionExecutor(private val ctx: Context, private val prefs: KPrefs) {
                 is Command.OpenPanel -> panel(cmd.panel)
                 Command.Unlock -> unlock()
                 is Command.Global -> if (cmd.act == GlobalAct.LOCK) lock() else screen(cmd)
-                is Command.Scroll, is Command.Tap, is Command.TypeText, is Command.SearchInApp -> screen(cmd)
+                is Command.Scroll, is Command.Tap, is Command.TypeText, is Command.SearchInApp,
+                is Command.LongPress, Command.Submit -> screen(cmd)
                 is Command.Media -> {
                     ScreenControl.media(ctx, cmd.key)
                     Outcome.Done("")
@@ -266,9 +267,16 @@ class ActionExecutor(private val ctx: Context, private val prefs: KPrefs) {
                 after = { ScreenControl.openAccessibilitySettings(ctx) },
             )
         }
-        // K's panel doesn't cover the app, so the action can run straight away.
-        ScreenControl.perform(ctx, cmd, 150) { msg -> KBus.session?.notify(msg) }
-        return Outcome.Done("")
+        val doIt: () -> Outcome = {
+            // K's panel doesn't cover the app, so the action can run straight away.
+            ScreenControl.perform(ctx, cmd, 150) { msg -> KBus.session?.notify(msg) }
+            Outcome.Done("")
+        }
+        if (ScreenControl.isDestructive(cmd)) {
+            val what = (cmd as? Command.Tap)?.target ?: "do that"
+            return Outcome.NeedsConfirm("Shall I $what, Sir? It may not be undoable.", doIt)
+        }
+        return doIt()
     }
 
     // ---------- Lock & unlock ----------
@@ -288,6 +296,12 @@ class ActionExecutor(private val ctx: Context, private val prefs: KPrefs) {
 
     private fun unlock(): Outcome {
         if (!locked) return Outcome.Done("Your phone is already unlocked, Sir.")
+        if (!prefs.voiceIdActive) {
+            return Outcome.Done("For your safety, voice unlock needs Voice ID, Sir. Train your voice in K's settings and turn on “Only respond to my voice”.")
+        }
+        if (KBus.session?.voiceVerified != true) {
+            return Outcome.Done("I couldn't confirm it's your voice, Sir, so I won't unlock. Say “Hey K” clearly, then “unlock my phone”.")
+        }
         if (!prefs.unlockEnabled || prefs.pinEncrypted.isBlank()) {
             return Outcome.Done("Voice unlock is off, Sir. Turn it on and save your PIN in K's Security settings.")
         }

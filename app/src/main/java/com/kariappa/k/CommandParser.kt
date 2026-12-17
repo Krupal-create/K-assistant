@@ -55,6 +55,8 @@ object CommandParser {
     private val SCROLL = Regex("""^(?:scroll|swipe|move|go)\s+(up|down|left|right)(?:\s+.*)?$""")
     private val NEXT_ITEM = Regex("""^(?:next|show next)\s+(?:video|reel|short|post|story|one)$""")
     private val PREV_ITEM = Regex("""^(?:previous|last)\s+(?:video|reel|short|post|story|one)$""")
+    private val LONG_PRESS = Regex("""^(?:long press|long-press|press and hold|hold)\s+(?:on\s+)?(?:the\s+)?(.+)$""")
+    private val SUBMIT = Regex("""^(?:press enter|hit enter|press search|submit|press go|press done)$""")
     private val TAP = Regex("""^(?:tap|click|press|select|hit|touch)\s+(?:on\s+)?(?:the\s+)?(.+?)(?:\s+button)?$""")
     private val TYPE = Regex("""^(?:type|write|enter text)\s+(.+)$""")
     private val SEARCH_HERE = Regex("""^search\s+(?:for\s+)?(.+?)\s+(?:here|in this app|in the app|on this page)$""")
@@ -153,6 +155,8 @@ object CommandParser {
         }
         if (NEXT_ITEM.matches(t)) return Command.Scroll(Dir.DOWN)
         if (PREV_ITEM.matches(t)) return Command.Scroll(Dir.UP)
+        LONG_PRESS.matchEntire(t)?.let { return Command.LongPress(it.groupValues[1].trim()) }
+        if (SUBMIT.matches(t)) return Command.Submit
         TAP.matchEntire(t)?.let { return Command.Tap(it.groupValues[1].trim()) }
         if (BATTERY.containsMatchIn(t)) return Command.Battery
         SEARCH.matchEntire(t)?.let { return Command.WebSearch(it.groupValues[1].trim()) }

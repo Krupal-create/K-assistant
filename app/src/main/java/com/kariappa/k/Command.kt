@@ -34,6 +34,8 @@ sealed interface Command {
     data class Tap(val target: String) : Command
     data class TypeText(val text: String) : Command
     data class SearchInApp(val query: String) : Command
+    data class LongPress(val target: String) : Command
+    data object Submit : Command
     data class Media(val key: MediaKey) : Command
 
     /** A spoken answer from the AI. */
@@ -61,7 +63,8 @@ val Command.capability: Capability?
         is Command.ComposeEmail -> Capability.EMAIL
         Command.Unlock -> Capability.LOCK
         is Command.Global -> if (act == GlobalAct.LOCK) Capability.LOCK else Capability.SCREEN
-        is Command.Scroll, is Command.Tap, is Command.TypeText, is Command.SearchInApp -> Capability.SCREEN
+        is Command.Scroll, is Command.Tap, is Command.TypeText, is Command.SearchInApp,
+        is Command.LongPress, Command.Submit -> Capability.SCREEN
         is Command.Say -> Capability.AI
         is Command.NeedMoreInfo, Command.Cancel, is Command.Unknown -> null
     }

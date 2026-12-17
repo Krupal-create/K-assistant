@@ -263,13 +263,31 @@ class WakeWordService : Service() {
                     VoskModels.ensure(this@WakeWordService)
                 }
                 val model = withContext(Dispatchers.IO) { VoskHolder.get(this@WakeWordService) }
+                // Voice ID: load the voice-fingerprint model if you turned "only my voice" on.
+                val spk = if (prefs.voiceIdActive) withContext(Dispatchers.IO) { VoskHolder.speaker(this@WakeWordService) } else null
+                if (prefs.voiceIdActive && spk == null) lastError = "Voice ID model is missing. Open K → Voice ID → Retrain."
                 if (paused || session != null) return@launch
                 wakeMic = MicLoop(model, GRAMMAR, prefs.micBoost, object : MicLoop.Listener {
                     override fun onPartial(text: String) {
-                        if (VoiceId.WAKE.containsMatchIn(text)) onWake()
+                        // Fast path only without Voice ID (the fingerprint arrives with the full result).
+                        if (spk == null && VoiceId.WAKE.containsMatchIn(text)) onWake(false)
                     }
                     override fun onResult(text: String) {
-                        if (VoiceId.WAKE.containsMatchIn(text)) onWake() else flashNote("Heard: “$text”")
+                        if (VoiceId.WAKE.containsMatchIn(text)) onWake(false) else flashNote("Heard: “$text”")
+                    }
+                    override fun onSpeech(text: String, voice: FloatArray?) {
+                        if (spk == null) { onResult(text); return }
+                        if (!VoiceId.WAKE.containsMatchIn(text)) { flashNote("Heard: “$text”"); return }
+                        val profile = KPrefs(this@WakeWordService).voiceProfile
+                        if (voice == null || profile == null) {
+                            flashNote("Say “Hey K” a little slower, Sir, so I can check your voice")
+                            return
+                        }
+                        val p = KPrefs(this@WakeWordService)
+                        val score = VoiceId.cosine(voice, profile)
+                        p.lastVoiceScore = score
+                        if (score >= p.voiceThreshold) onWake(true)
+                        else flashNote(String.format(java.util.Locale.ENGLISH, "That didn't sound like you (%.2f, needs %.2f)", score, p.voiceThreshold))
                     }
                     override fun onError(message: String) {
                         lastError = "Microphone: $message"
@@ -300,19 +318,20 @@ class WakeWordService : Service() {
         wakeMic = null
     }
 
-    private fun onWake() {
+    private fun onWake(verified: Boolean) {
         val now = SystemClock.elapsedRealtime()
         if (now - lastTrigger < 2000) return
         lastTrigger = now
         buzz()
-        startSession(null)
+        startSession(null, verified)
     }
 
     // ---------------- Conversation ----------------
 
     private fun panel(): KPanel = panel ?: KPanel(this).also { panel = it }
 
-    private fun startSession(text: String?) {
+    /** [verified] = started by YOUR voice (Voice ID matched). Needed for voice unlock. */
+    private fun startSession(text: String?, verified: Boolean = false) {
         if (session != null) {
             // Already talking: just start listening again.
             session?.talkAgain()
@@ -324,6 +343,7 @@ class WakeWordService : Service() {
         val locked = km.isKeyguardLocked || !pm.isInteractive
 
         val s = KSession(this) { onSessionEnded() }
+        s.voiceVerified = verified
         session = s
 
         // Unlocked: the floating panel. Locked (or no overlay permission): the full-screen view.

@@ -165,44 +165,38 @@ fun ListeningScreen(onClose: () -> Unit) {
     }
 }
 
-/**
- * K's boot screen: the logo inside spinning rings, a progress bar, and real
- * system checks appearing one by one (Jarvis-style), instead of a blank screen.
- */
+/** K's boot screen: the logo inside spinning rings and a percentage progress bar (no blank screen). */
 @Composable
-fun BootScreen(checks: List<Pair<String, Boolean>>, onDone: () -> Unit) {
-    var shown by remember { mutableIntStateOf(0) }
+fun BootScreen(onDone: () -> Unit) {
+    var target by remember { mutableIntStateOf(0) }
     val spin = rememberInfiniteTransition(label = "boot")
     val a1 by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "a1")
     val a2 by spin.animateFloat(360f, 0f, infiniteRepeatable(tween(3600, easing = LinearEasing)), label = "a2")
     val pulse by spin.animateFloat(0.85f, 1.1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "p")
-    val progress by animateFloatAsState(
-        if (checks.isEmpty()) 0f else shown / checks.size.toFloat(), tween(300), label = "progress",
-    )
+    val progress by animateFloatAsState(target / 100f, tween(120, easing = LinearEasing), label = "progress")
 
-    LaunchedEffect(checks.size) {
-        delay(350)
-        while (shown < checks.size) {
-            delay(260)
-            shown++
+    LaunchedEffect(Unit) {
+        // Smooth 0 → 100 %, a little faster at the start, like a real boot.
+        while (target < 100) {
+            delay(if (target < 70) 14L else 22L)
+            target++
         }
-        delay(450)
+        delay(250)
         onDone()
     }
 
     Column(
-        Modifier.fillMaxSize().background(Black).padding(horizontal = 36.dp),
+        Modifier.fillMaxSize().background(Black).padding(horizontal = 44.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(Modifier.size(220.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(230.dp), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) {
                 val r = size.minDimension / 2f
                 drawCircle(
                     Brush.radialGradient(listOf(Orange.copy(alpha = 0.28f * pulse), Color.Transparent), center, r),
                     r, center,
                 )
-                // Outer orange arcs
                 for (k in 0 until 3) {
                     drawArc(
                         Orange, a1 + k * 120f, 70f, false,
@@ -211,7 +205,6 @@ fun BootScreen(checks: List<Pair<String, Boolean>>, onDone: () -> Unit) {
                         style = Stroke(width = 5f, cap = StrokeCap.Round),
                     )
                 }
-                // Inner white dashed ring, turning the other way
                 for (k in 0 until 24) {
                     drawArc(
                         White.copy(alpha = 0.55f), a2 + k * 15f, 6f, false,
@@ -223,25 +216,21 @@ fun BootScreen(checks: List<Pair<String, Boolean>>, onDone: () -> Unit) {
             }
             Image(
                 painterResource(R.drawable.k_logo), contentDescription = "K",
-                modifier = Modifier.size((78 * pulse).dp),
+                modifier = Modifier.size((80 * pulse).dp),
             )
         }
-        Spacer(Modifier.height(26.dp))
-        Text("Initializing K", color = White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text("Good to see you, Sir", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
-        Spacer(Modifier.height(20.dp))
-        Box(Modifier.fillMaxWidth().height(4.dp).background(Panel2, RoundedCornerShape(2.dp))) {
-            Box(Modifier.fillMaxWidth(progress).height(4.dp).background(Orange, RoundedCornerShape(2.dp)))
-        }
-        Spacer(Modifier.height(18.dp))
-        Column(Modifier.fillMaxWidth().heightIn(min = 170.dp)) {
-            checks.take(shown).forEach { (label, ok) ->
-                Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (ok) "✓" else "○", color = if (ok) Orange else Muted, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.width(12.dp))
-                    Text(label, color = if (ok) White else Muted, fontSize = 15.sp)
-                    if (!ok) Text("  · needs setup", color = Muted, fontSize = 13.sp)
-                }
+        Spacer(Modifier.height(40.dp))
+        Text("$target%", color = White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(14.dp))
+        // Slider-style bar with a glowing knob at the end
+        Box(Modifier.fillMaxWidth().height(18.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.fillMaxWidth().height(6.dp).background(Panel2, RoundedCornerShape(3.dp)))
+            Box(Modifier.fillMaxWidth(progress.coerceAtLeast(0.02f)).height(6.dp).background(Orange, RoundedCornerShape(3.dp)))
+            Canvas(Modifier.fillMaxWidth().height(18.dp)) {
+                val x = size.width * progress
+                drawCircle(Orange.copy(alpha = 0.35f), 16f, Offset(x, size.height / 2))
+                drawCircle(Orange, 9f, Offset(x, size.height / 2))
+                drawCircle(White, 4f, Offset(x, size.height / 2))
             }
         }
     }

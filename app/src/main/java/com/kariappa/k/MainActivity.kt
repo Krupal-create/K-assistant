@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             KTheme {
                 Crossfade(targetState = ready, label = "loader") { isReady ->
-                    if (isReady) HomeScreen() else BootScreen(remember { bootChecks() }) { ready = true }
+                    if (isReady) HomeScreen() else BootScreen { ready = true }
                 }
             }
         }
@@ -164,6 +164,10 @@ class MainActivity : ComponentActivity() {
         val modelChoice: String,
         val resolvedModel: String,
         val pinSaved: Boolean,
+        val trained: Boolean,
+        val voiceLock: Boolean,
+        val consistency: Float,
+        val lastScore: Float,
         val unlockOn: Boolean,
         val voices: List<String>,
         val currentVoice: String,
@@ -188,6 +192,10 @@ class MainActivity : ComponentActivity() {
         modelChoice = prefs.groqModel,
         resolvedModel = prefs.aiResolvedModel,
         pinSaved = prefs.pinEncrypted.isNotBlank(),
+        trained = prefs.voiceProfile != null,
+        voiceLock = prefs.voiceLock,
+        consistency = prefs.voiceConsistency,
+        lastScore = prefs.lastVoiceScore,
         unlockOn = prefs.unlockEnabled,
         voices = speaker.englishVoices().map { it.name },
         currentVoice = speaker.currentVoiceName(),
@@ -204,6 +212,7 @@ class MainActivity : ComponentActivity() {
         var downloading by remember { mutableStateOf(false) }
         var progress by remember { mutableIntStateOf(0) }
         var boost by remember { mutableFloatStateOf(prefs.micBoost) }
+        var threshold by remember { mutableFloatStateOf(prefs.voiceThreshold) }
         var showKeyDialog by remember { mutableStateOf(false) }
         var showModelDialog by remember { mutableStateOf(false) }
         var showPinDialog by remember { mutableStateOf(false) }
@@ -416,6 +425,46 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
+            // ---- Voice ID ----
+            Section("Voice ID") {
+                SetupRow(
+                    "Train my voice",
+                    if (s.trained) String.format(java.util.Locale.ENGLISH, "Trained · consistency %.2f", s.consistency)
+                    else "Say “Hey K” 5 times so K knows it's you",
+                    s.trained, if (s.trained) "Retrain" else "Train", showActionWhenDone = true,
+                ) { startActivity(Intent(this@MainActivity, VoiceEnrollActivity::class.java)) }
+                Divider()
+                ToggleRow(
+                    "Only respond to my voice",
+                    if (s.trained) "Others saying “Hey K” are ignored, on the lock screen too. Needed for voice unlock."
+                    else "Train your voice first",
+                    s.voiceLock && s.trained,
+                    enabled = s.trained,
+                ) {
+                    prefs.voiceLock = it
+                    if (prefs.wakeEnabled) { WakeWordService.pause(this@MainActivity); WakeWordService.resume(this@MainActivity) }
+                    tick++
+                }
+                if (s.trained && s.voiceLock) {
+                    Text(
+                        String.format(java.util.Locale.ENGLISH, "Strictness: %.2f", threshold) +
+                            if (s.lastScore >= 0) String.format(java.util.Locale.ENGLISH, "   ·   your last “Hey K”: %.2f", s.lastScore) else "",
+                        style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(top = 8.dp),
+                    )
+                    Slider(
+                        value = threshold,
+                        onValueChange = { threshold = it },
+                        onValueChangeFinished = { prefs.voiceThreshold = threshold },
+                        valueRange = 0.25f..0.80f,
+                        colors = SliderDefaults.colors(thumbColor = Orange, activeTrackColor = Orange),
+                    )
+                    Text(
+                        "If K ignores you, move it left (a little below your usual score). If others can wake K, move it right.",
+                        style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
+            }
+
             // ---- K's voice ----
             Section("K's voice") {
                 val idx = s.voices.indexOf(s.currentVoice)
@@ -453,13 +502,17 @@ class MainActivity : ComponentActivity() {
                 Divider()
                 ToggleRow(
                     "Unlock with “Hey K, unlock my phone”",
-                    if (s.pinSaved) "Uses Accessibility to type your PIN on the lock screen" else "Save your PIN first",
+                    when {
+                        !s.pinSaved -> "Save your PIN first"
+                        !(s.trained && s.voiceLock) -> "Also needs Voice ID, so only YOUR voice can unlock"
+                        else -> "Only works when K recognises your voice"
+                    },
                     s.unlockOn && s.pinSaved,
                     enabled = s.pinSaved,
                 ) { prefs.unlockEnabled = it; tick++ }
                 Text(
-                    "⚠ K doesn't check whose voice it is. Anyone near your phone could say “Hey K, unlock my phone”. " +
-                        "Turn this on only if you're comfortable with that. Some phones don't let apps type the PIN.",
+                    "Voice unlock only works when K has recognised YOUR voice (Voice ID). Voice matching is good but not " +
+                        "as strong as your fingerprint or face, so use it with care. Some phones don't let apps type the PIN.",
                     color = Orange, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp),
                 )
             }

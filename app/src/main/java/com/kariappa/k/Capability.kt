@@ -80,6 +80,32 @@ class KPrefs(context: Context) {
         get() = sp.getFloat("mic_boost", 4f)
         set(v) = sp.edit().putFloat("mic_boost", v).apply()
 
+    // ---- Voice ID: respond only to your voice ----
+    var voiceProfile: FloatArray?
+        get() = sp.getString("voice_profile", null)?.let { VoiceId.decode(it) }
+        set(v) = sp.edit().putString("voice_profile", v?.let { VoiceId.encode(it) }).apply()
+
+    var voiceLock: Boolean
+        get() = sp.getBoolean("voice_lock", false)
+        set(v) = sp.edit().putBoolean("voice_lock", v).apply()
+
+    /** Similarity needed to accept a "Hey K" as you (0.25 loose … 0.80 strict). */
+    var voiceThreshold: Float
+        get() = sp.getFloat("voice_threshold", 0.45f)
+        set(v) = sp.edit().putFloat("voice_threshold", v).apply()
+
+    var voiceConsistency: Float
+        get() = sp.getFloat("voice_consistency", 0f)
+        set(v) = sp.edit().putFloat("voice_consistency", v).apply()
+
+    /** Score of the most recent "Hey K", to help tune strictness. -1 = none yet. */
+    var lastVoiceScore: Float
+        get() = sp.getFloat("last_voice_score", -1f)
+        set(v) = sp.edit().putFloat("last_voice_score", v).apply()
+
+    /** Voice ID is on and trained. */
+    val voiceIdActive: Boolean get() = voiceLock && voiceProfile != null
+
     // ---- Unlock with PIN ----
     var unlockEnabled: Boolean
         get() = sp.getBoolean("unlock_enabled", false)

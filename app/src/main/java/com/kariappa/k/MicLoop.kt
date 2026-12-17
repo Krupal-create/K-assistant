@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import org.vosk.Model
 import org.vosk.Recognizer
+import org.vosk.SpeakerModel
 import kotlin.math.sqrt
 
 /** Loads the offline Vosk model once and shares it (wake word, offline commands, test screen). */
@@ -22,6 +23,17 @@ object VoskHolder {
         model ?: synchronized(this) { model ?: Model(VoskModels.path(ctx.applicationContext)).also { model = it } }
 
     val loaded: Boolean get() = model != null
+
+    @Volatile private var speaker: SpeakerModel? = null
+
+    /** Voice-fingerprint model (for Voice ID), or null if not downloaded. Call from a background thread. */
+    fun speaker(ctx: Context): SpeakerModel? {
+        if (!VoskModels.speakerReady(ctx)) return null
+        return speaker ?: synchronized(this) {
+            speaker ?: runCatching { SpeakerModel(VoskModels.speakerPath(ctx.applicationContext)) }.getOrNull()
+                ?.also { speaker = it }
+        }
+    }
 }
 
 /**
@@ -34,10 +46,13 @@ class MicLoop(
     private val grammar: String?,
     private val boost: Float,
     private val listener: Listener,
+    private val speaker: SpeakerModel? = null,
 ) {
     interface Listener {
         fun onPartial(text: String) {}
         fun onResult(text: String)
+        /** Like [onResult], plus the speaker's voice fingerprint when Voice ID is available. */
+        fun onSpeech(text: String, voice: FloatArray?) = onResult(text)
         fun onLevel(level: Float) {}
         fun onError(message: String)
         /** Android is giving K pure silence (it blocks background apps from the mic). */
@@ -60,6 +75,7 @@ class MicLoop(
             try {
                 val r = if (grammar != null) Recognizer(model, RATE.toFloat(), grammar) else Recognizer(model, RATE.toFloat())
                 recognizer = r
+                speaker?.let { r.setSpeakerModel(it) }
                 val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 val mic = AudioRecord(
                     MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE,
@@ -107,9 +123,11 @@ class MicLoop(
 
                     // ---- recognise ----
                     if (r.acceptWaveForm(buf, n)) {
-                        val text = VoiceId.text(r.result).trim()
+                        val json = r.result
+                        val text = VoiceId.text(json).trim()
+                        val voice = if (speaker != null) VoiceId.vector(json) else null
                         lastPartial = ""
-                        if (text.isNotBlank() && text != "[unk]") post { listener.onResult(text) }
+                        if (text.isNotBlank() && text != "[unk]") post { listener.onSpeech(text, voice) }
                     } else {
                         val p = VoiceId.text(r.partialResult, "partial").trim()
                         if (p.isNotBlank() && p != lastPartial && p != "[unk]") {

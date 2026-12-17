@@ -97,6 +97,11 @@
             android:taskAffinity=""
             android:theme="@style/Theme.K.Overlay" />
 
+        <!-- "Train my voice" (Voice ID) -->
+        <activity
+            android:name=".VoiceEnrollActivity"
+            android:exported="false" />
+
         <!-- "Test Hey K" diagnostics -->
         <activity
             android:name=".WakeTestActivity"

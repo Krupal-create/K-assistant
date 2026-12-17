@@ -28,8 +28,8 @@ sealed interface AiReply {
     data class Ask(val question: String) : AiReply
     /** A finished email to read out and open in Gmail. */
     data class Email(val to: String, val subject: String, val body: String) : AiReply
-    /** One step on the screen of the open app (tap/type/scroll/back/search). */
-    data class Step(val command: Command, val reply: String) : AiReply
+    /** One step on the screen of the open app. [confirm] = ask the user yes/no first (deleting etc.). */
+    data class Step(val command: Command, val reply: String, val confirm: Boolean = false) : AiReply
     /** Finished a multi-step task on screen. */
     data class Finished(val reply: String) : AiReply
 }
@@ -87,9 +87,13 @@ object GroqBrain {
         - "ask": "reply" — a short question when you need more information.
 
         Operating the app on screen (only when a SCREEN section is given and the request is about that app):
-        - "screen": "do" one of "tap" ("target" = the exact visible text of the element), "type" ("text"),
-          "scroll" ("direction": "up"/"down"), "back", "search" ("query" — opens the app's search, types and submits).
+        - "screen": "do" one of "tap" ("target" = the exact visible text of the element), "long_press" ("target"),
+          "type" ("text"), "submit" (press enter/search/send on the keyboard), "scroll" ("direction": "up"/"down"),
+          "back", "search" ("query" — opens the app's search, types and submits).
+          Use these to create, open, edit/update and delete things inside any app (notes, emails, messages, contacts, files…).
           Give ONE step at a time. After each step you will receive the new SCREEN; then give the next step.
+          SAFETY: for any step that deletes, removes, clears, discards, uninstalls, signs out, blocks, archives or pays,
+          set "confirm": true and make "reply" the yes/no question for the user (e.g. "Shall I delete this note, Sir?").
         - "done": "reply" — the on-screen task is finished.
 
         - "unknown": "reply" explaining briefly why you can't do it.
@@ -286,13 +290,15 @@ object GroqBrain {
             "screen" -> {
                 val step: Command? = when (s("do").lowercase(Locale.ROOT)) {
                     "tap", "click", "open" -> s("target").ifBlank { null }?.let { Command.Tap(it) }
+                    "long_press", "longpress", "hold" -> s("target").ifBlank { null }?.let { Command.LongPress(it) }
+                    "submit", "enter" -> Command.Submit
                     "type", "write" -> s("text").ifBlank { null }?.let { Command.TypeText(it) }
                     "scroll" -> Command.Scroll(if (s("direction").equals("up", true)) Dir.UP else Dir.DOWN)
                     "back" -> Command.Global(GlobalAct.BACK)
                     "search" -> s("query").ifBlank { null }?.let { Command.SearchInApp(it) }
                     else -> null
                 }
-                return step?.let { AiReply.Step(it, reply) } ?: AiReply.Finished(reply.ifBlank { "I couldn't work that out on this screen, Sir." })
+                return step?.let { AiReply.Step(it, reply, json.optBoolean("confirm", false)) } ?: AiReply.Finished(reply.ifBlank { "I couldn't work that out on this screen, Sir." })
             }
             "call" -> s("contact").ifBlank { null }?.let { Command.Call(it) }
             "sms" -> s("contact").ifBlank { null }?.let { Command.Sms(it, s("message")) }
