@@ -7,7 +7,6 @@ enum class GlobalAct { BACK, HOME, RECENTS, NOTIFICATIONS, QUICK_SETTINGS, LOCK,
 enum class Dir { UP, DOWN, LEFT, RIGHT }
 enum class MediaKey { PLAY_PAUSE, PLAY, PAUSE, NEXT, PREVIOUS }
 
-
 /** What the user asked for, after parsing (offline rules or AI). */
 sealed interface Command {
     data class Call(val contact: String) : Command
@@ -26,6 +25,8 @@ sealed interface Command {
     data object TellDate : Command
     data object Battery : Command
     data class OpenPanel(val panel: Panel) : Command
+    data object Unlock : Command
+    data class ComposeEmail(val to: String, val subject: String, val body: String) : Command
 
     // ---- Controlling whatever app is on screen (needs K's Accessibility service) ----
     data class Global(val act: GlobalAct) : Command
@@ -51,24 +52,29 @@ val Command.capability: Capability?
         is Command.OpenApp -> Capability.OPEN_APPS
         is Command.Flashlight -> Capability.FLASHLIGHT
         is Command.SetAlarm, is Command.SetTimer -> Capability.ALARMS
-        is Command.Volume -> Capability.VOLUME
+        is Command.Volume, is Command.Media -> Capability.VOLUME
         is Command.Navigate -> Capability.NAVIGATION
         is Command.WebSearch, is Command.YouTube -> Capability.SEARCH
         is Command.OpenCamera -> Capability.CAMERA
         Command.TellTime, Command.TellDate, Command.Battery -> Capability.INFO
         is Command.OpenPanel -> Capability.PANELS
-        is Command.Global, is Command.Scroll, is Command.Tap, is Command.TypeText, is Command.SearchInApp -> Capability.SCREEN
-        is Command.Media -> Capability.VOLUME
+        is Command.ComposeEmail -> Capability.EMAIL
+        Command.Unlock -> Capability.LOCK
+        is Command.Global -> if (act == GlobalAct.LOCK) Capability.LOCK else Capability.SCREEN
+        is Command.Scroll, is Command.Tap, is Command.TypeText, is Command.SearchInApp -> Capability.SCREEN
         is Command.Say -> Capability.AI
         is Command.NeedMoreInfo, Command.Cancel, is Command.Unknown -> null
     }
 
 /** What happens after K tries to run a command. */
 sealed interface Outcome {
-    /** Speak [speech], then run [after] (if any), then close. */
+    /**
+     * Speak [speech], then run [after] (if any).
+     * [endSession] = close K afterwards (e.g. a phone call started, phone locked).
+     */
     data class Done(
         val speech: String,
-        val closeAfter: Boolean = true,
+        val endSession: Boolean = false,
         val after: (() -> Unit)? = null,
     ) : Outcome
 

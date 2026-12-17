@@ -81,6 +81,20 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- Invisible helpers: unlock screen + PIN, and permission requests mid-conversation -->
+        <activity
+            android:name=".UnlockActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.K.Overlay" />
+        <activity
+            android:name=".PermissionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.K.Overlay" />
+
         <!-- "Test Hey K" diagnostics -->
         <activity
             android:name=".WakeTestActivity"

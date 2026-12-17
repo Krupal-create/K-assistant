@@ -48,7 +48,9 @@ object CommandParser {
     private val G_RECENTS = Regex("""^(?:show\s+|open\s+)?(?:recent apps|recents|switch apps|app switcher)$""")
     private val G_NOTIF = Regex("""^(?:open\s+|show\s+|pull down\s+)?(?:my\s+|the\s+)?notifications?(?:\s+panel)?$""")
     private val G_QS = Regex("""^(?:open\s+|show\s+)?quick settings$""")
-    private val G_LOCK = Regex("""^lock(?:\s+the)?\s+(?:phone|screen|device)$""")
+    private val G_LOCK = Regex("""^(?:lock|lock up)(?:\s+(?:the|my))?(?:\s+(?:phone|screen|device|mobile))?$|^screen lock$|^turn off (?:the )?screen$""")
+    private val UNLOCK = Regex("""^(?:unlock|open)(?:\s+(?:the|my))?\s+(?:phone|screen|device|mobile)$|^unlock$""")
+    private val SEND = Regex("""^send(?:\s+it|\s+(?:the|this)\s+(?:email|mail|message))?$""")
     private val G_SHOT = Regex("""^(?:take\s+(?:a\s+)?)?screen ?shot$""")
     private val SCROLL = Regex("""^(?:scroll|swipe|move|go)\s+(up|down|left|right)(?:\s+.*)?$""")
     private val NEXT_ITEM = Regex("""^(?:next|show next)\s+(?:video|reel|short|post|story|one)$""")
@@ -91,6 +93,8 @@ object CommandParser {
         if (M_PLAY.matches(t)) return Command.Media(MediaKey.PLAY)
         if (M_NEXT.matches(t)) return Command.Media(MediaKey.NEXT)
         if (M_PREV.matches(t)) return Command.Media(MediaKey.PREVIOUS)
+        if (UNLOCK.matches(t)) return Command.Unlock
+        if (G_LOCK.matches(t)) return Command.Global(GlobalAct.LOCK)
         if (TIME.matches(t)) return Command.TellTime
         if (DATE.matches(t)) return Command.TellDate
 
@@ -127,6 +131,8 @@ object CommandParser {
         YT_2.matchEntire(t)?.let { return Command.YouTube(it.groupValues[1].trim()) }
         if (CAMERA.containsMatchIn(t)) return Command.OpenCamera(selfie = SELFIE.containsMatchIn(t))
         panel(t)?.let { return Command.OpenPanel(it) }
+        if (UNLOCK.matches(t)) return Command.Unlock
+        if (SEND.matches(t)) return Command.Tap("send")
         if (G_BACK.matches(t)) return Command.Global(GlobalAct.BACK)
         if (G_HOME.matches(t)) return Command.Global(GlobalAct.HOME)
         if (G_RECENTS.matches(t)) return Command.Global(GlobalAct.RECENTS)

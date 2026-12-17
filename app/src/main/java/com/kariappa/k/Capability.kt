@@ -18,9 +18,12 @@ enum class Capability(
         arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.READ_CONTACTS)),
     SMS("Send SMS", "“Message Ravi saying I'm on the way”", "send SMS", true,
         arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.READ_CONTACTS)),
-    WHATSAPP("WhatsApp", "“WhatsApp Appa saying reached home” (you tap send)", "open WhatsApp chats", false,
+    WHATSAPP("WhatsApp", "“WhatsApp Appa saying reached home”", "send WhatsApp messages", true,
         arrayOf(Manifest.permission.READ_CONTACTS)),
+    EMAIL("Email", "“Compose a leave letter email to my manager”", "write emails"),
     OPEN_APPS("Open apps", "“Open Instagram”", "open apps"),
+    SCREEN("Control apps on screen", "“Search tech”, “Tap Compose”, “Scroll down”, “Go back”", "control the screen"),
+    LOCK("Lock & unlock phone", "“Lock screen”, “Unlock my phone” (needs your PIN saved)", "lock or unlock the phone"),
     FLASHLIGHT("Flashlight", "“Turn on the torch”", "use the flashlight"),
     ALARMS("Alarms & timers", "“Wake me up at 6:30 am”, “Timer for 10 minutes”", "set alarms or timers"),
     VOLUME("Volume & media", "“Volume up”, “Pause”, “Next song”", "change the volume or media"),
@@ -29,8 +32,7 @@ enum class Capability(
     CAMERA("Camera", "“Take a selfie”", "open the camera"),
     PANELS("Wi-Fi, Bluetooth & data", "“Turn on Wi-Fi” opens the quick panel", "open settings panels"),
     INFO("Time, date & battery", "“What's the time?”, “Battery level”", "read phone info"),
-    SCREEN("Control apps on screen", "“Scroll down”, “Tap Subscribe”, “Search Arijit songs”, “Go back”", "control the screen"),
-    AI("AI fallback (Groq)", "Anything K doesn't know goes to the AI. Needs internet and a key.", "use the AI brain"),
+    AI("AI brain", "Questions, writing, and anything else", "use the AI brain"),
 }
 
 class KPrefs(context: Context) {
@@ -39,25 +41,57 @@ class KPrefs(context: Context) {
     fun isAllowed(c: Capability): Boolean = sp.getBoolean("allow_${c.name}", true)
     fun setAllowed(c: Capability, on: Boolean) = sp.edit().putBoolean("allow_${c.name}", on).apply()
 
-    /** For sensitive actions (calls, SMS): ask "yes or no?" before doing it. */
+    /** For sensitive actions (calls, SMS, WhatsApp): ask "yes or no?" before doing it. */
     fun mustConfirm(c: Capability): Boolean = sp.getBoolean("confirm_${c.name}", true)
     fun setConfirm(c: Capability, on: Boolean) = sp.edit().putBoolean("confirm_${c.name}", on).apply()
 
+    // ---- AI ----
+    /** API key (Groq, xAI Grok, OpenAI, OpenRouter or Gemini — detected from the key). */
     var groqKey: String
         get() = sp.getString("groq_key", "") ?: ""
         set(v) = sp.edit().putString("groq_key", v).apply()
 
+    /** Model chosen by you, or "auto". */
     var groqModel: String
-        get() = sp.getString("groq_model", DEFAULT_MODEL) ?: DEFAULT_MODEL
-        set(v) = sp.edit().putString("groq_model", v).apply()
+        get() = sp.getString("ai_model_choice", "auto") ?: "auto"
+        set(v) = sp.edit().putString("ai_model_choice", v).apply()
 
+    /** The model K found working last time (used when the choice is "auto"). */
+    var aiResolvedModel: String
+        get() = sp.getString("ai_resolved_model", "") ?: ""
+        set(v) = sp.edit().putString("ai_resolved_model", v).apply()
+
+    /** Result of the last AI test, shown on the key card. */
+    var aiStatus: String
+        get() = sp.getString("ai_status", "") ?: ""
+        set(v) = sp.edit().putString("ai_status", v).apply()
+
+    var aiOk: Boolean
+        get() = sp.getBoolean("ai_ok", false)
+        set(v) = sp.edit().putBoolean("ai_ok", v).apply()
+
+    // ---- Listening ----
     var wakeEnabled: Boolean
         get() = sp.getBoolean("wake_enabled", false)
         set(v) = sp.edit().putBoolean("wake_enabled", v).apply()
 
-    // ---- Floating K button ----
+    /** Extra microphone boost for quiet / slow voices (1 = off … 6 = strong). */
+    var micBoost: Float
+        get() = sp.getFloat("mic_boost", 4f)
+        set(v) = sp.edit().putFloat("mic_boost", v).apply()
+
+    // ---- Unlock with PIN ----
+    var unlockEnabled: Boolean
+        get() = sp.getBoolean("unlock_enabled", false)
+        set(v) = sp.edit().putBoolean("unlock_enabled", v).apply()
+
+    var pinEncrypted: String
+        get() = sp.getString("pin_enc", "") ?: ""
+        set(v) = sp.edit().putString("pin_enc", v).apply()
+
+    // ---- Kept for older versions of the project (floating button) ----
     var bubble: Boolean
-        get() = sp.getBoolean("bubble", true)
+        get() = sp.getBoolean("bubble", false)
         set(v) = sp.edit().putBoolean("bubble", v).apply()
     var bubbleX: Int
         get() = sp.getInt("bubble_x", -1)
@@ -70,8 +104,4 @@ class KPrefs(context: Context) {
     var voiceName: String
         get() = sp.getString("tts_voice", "") ?: ""
         set(v) = sp.edit().putString("tts_voice", v).apply()
-
-    companion object {
-        const val DEFAULT_MODEL = "llama-3.3-70b-versatile"
-    }
 }

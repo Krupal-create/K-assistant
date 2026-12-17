@@ -1,0 +1,135 @@
+package com.kariappa.k
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
+import android.os.Handler
+import android.os.Looper
+import org.vosk.Model
+import org.vosk.Recognizer
+import kotlin.math.sqrt
+
+/** Loads the offline Vosk model once and shares it (wake word, offline commands, test screen). */
+object VoskHolder {
+    @Volatile private var model: Model? = null
+
+    /** Call from a background thread. */
+    fun get(ctx: Context): Model =
+        model ?: synchronized(this) { model ?: Model(VoskModels.path(ctx.applicationContext)).also { model = it } }
+
+    val loaded: Boolean get() = model != null
+}
+
+/**
+ * Reads the microphone and feeds Vosk, with a voice boost so soft or slow
+ * speech is still heard. [grammar] = only listen for these phrases (wake word);
+ * null = understand any words (offline command mode).
+ */
+class MicLoop(
+    private val model: Model,
+    private val grammar: String?,
+    private val boost: Float,
+    private val listener: Listener,
+) {
+    interface Listener {
+        fun onPartial(text: String) {}
+        fun onResult(text: String)
+        fun onLevel(level: Float) {}
+        fun onError(message: String)
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    @Volatile private var running = false
+    private var thread: Thread? = null
+
+    val isRunning get() = running
+
+    @SuppressLint("MissingPermission")
+    fun start() {
+        if (running) return
+        running = true
+        thread = Thread({
+            var rec: AudioRecord? = null
+            var recognizer: Recognizer? = null
+            try {
+                val r = if (grammar != null) Recognizer(model, RATE.toFloat(), grammar) else Recognizer(model, RATE.toFloat())
+                recognizer = r
+                val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                val mic = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 8192) * 2,
+                )
+                rec = mic
+                if (mic.state != AudioRecord.STATE_INITIALIZED) {
+                    post { listener.onError("The microphone couldn't be opened. Another app may be using it.") }
+                    return@Thread
+                }
+                // Phone's own gain control and noise suppression, where available.
+                runCatching { if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(mic.audioSessionId)?.enabled = true }
+                runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(mic.audioSessionId)?.enabled = true }
+                mic.startRecording()
+
+                val buf = ShortArray(1600) // 100 ms
+                var speechLevel = 1500.0   // running estimate of how loud your voice is
+                var lastPartial = ""
+                while (running) {
+                    val n = mic.read(buf, 0, buf.size)
+                    if (n <= 0) continue
+
+                    // ---- voice boost ----
+                    var sum = 0.0
+                    for (i in 0 until n) sum += buf[i].toDouble() * buf[i]
+                    val rms = sqrt(sum / n)
+                    if (rms > 120) speechLevel = speechLevel * 0.95 + rms * 0.05
+                    val gain = if (rms < 60) 1.0 // silence: don't amplify the hiss
+                    else (TARGET / speechLevel).coerceIn(1.0, boost.toDouble().coerceAtLeast(1.0))
+                    if (gain > 1.01) {
+                        for (i in 0 until n) {
+                            buf[i] = (buf[i] * gain).toInt().coerceIn(-32768, 32767).toShort()
+                        }
+                    }
+                    val level = ((rms * gain) / 4000.0).coerceIn(0.0, 1.0).toFloat()
+                    post { listener.onLevel(level) }
+
+                    // ---- recognise ----
+                    if (r.acceptWaveForm(buf, n)) {
+                        val text = VoiceId.text(r.result).trim()
+                        lastPartial = ""
+                        if (text.isNotBlank() && text != "[unk]") post { listener.onResult(text) }
+                    } else {
+                        val p = VoiceId.text(r.partialResult, "partial").trim()
+                        if (p.isNotBlank() && p != lastPartial && p != "[unk]") {
+                            lastPartial = p
+                            post { listener.onPartial(p) }
+                        }
+                    }
+                }
+            } catch (e: Throwable) {
+                post { listener.onError("${e.javaClass.simpleName}: ${e.message.orEmpty()}".take(160)) }
+            } finally {
+                runCatching { rec?.stop() }
+                runCatching { rec?.release() }
+                runCatching { recognizer?.close() }
+            }
+        }, "K-mic").also { it.start() }
+    }
+
+    fun stop() {
+        running = false
+        runCatching { thread?.join(400) }
+        thread = null
+    }
+
+    private fun post(block: () -> Unit) {
+        main.post { if (running) block() }
+    }
+
+    companion object {
+        private const val RATE = 16000
+        private const val TARGET = 3000.0
+    }
+}

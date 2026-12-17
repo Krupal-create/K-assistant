@@ -81,7 +81,7 @@ class WakeTestActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             try {
-                model = withContext(Dispatchers.IO) { Model(VoskModels.path(this@WakeTestActivity)) }
+                model = withContext(Dispatchers.IO) { VoskHolder.get(this@WakeTestActivity) }
                 status = "Say “Hey K” a few times"
                 startMic()
             } catch (e: Throwable) {
@@ -203,7 +203,6 @@ class WakeTestActivity : ComponentActivity() {
     override fun onDestroy() {
         running = false
         runCatching { thread?.join(500) }
-        runCatching { model?.close() }
         WakeWordService.resume(this)
         super.onDestroy()
     }

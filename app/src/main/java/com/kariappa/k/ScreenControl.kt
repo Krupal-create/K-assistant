@@ -234,34 +234,125 @@ object ScreenControl {
         return if (setText(field, text)) "Typed it" else "Couldn't type there"
     }
 
-    /** Opens the app's search (if needed), types [query] and presses enter. */
+    /** Opens the app's search (if needed), waits for the search box, types [query] and submits. */
     private fun searchInApp(s: AccessibilityService, query: String, done: (String) -> Unit) {
+        fun typeAndSubmit(field: AccessibilityNodeInfo): Boolean {
+            if (!setText(field, query)) return false
+            main.postDelayed({ submit(field) }, 250)
+            return true
+        }
         findEditable(s)?.let { field ->
-            setText(field, query); submit(field)
-            done("Searching $query")
-            return
+            if (typeAndSubmit(field)) { done("Searching $query"); return }
         }
         // No search box yet: tap the app's search icon first.
-        val root = s.rootInActiveWindow
-        val searchBtn = nodes(root).firstOrNull { n ->
+        val searchBtn = nodes(s.rootInActiveWindow).firstOrNull { n ->
             n.isVisibleToUser && (label(n).contains("search") || n.viewIdResourceName?.lowercase()?.contains("search") == true)
         }
         if (searchBtn == null) {
-            done("I couldn't find a search button here")
+            done("I couldn't find a search button in this app, Sir")
             return
         }
-        var c: AccessibilityNodeInfo? = searchBtn
-        while (c != null && !c.isClickable) c = c.parent
-        if (c?.performAction(AccessibilityNodeInfo.ACTION_CLICK) != true) {
-            val r = Rect().also { searchBtn.getBoundsInScreen(it) }
-            tapAt(s, r.exactCenterX(), r.exactCenterY())
-        }
-        main.postDelayed({
+        clickNode(s, searchBtn)
+        // Wait for the search box to appear (apps animate it in), then type.
+        var tries = 0
+        fun poll() {
             val field = findEditable(s)
-            if (field != null && setText(field, query)) {
-                submit(field)
+            if (field != null && typeAndSubmit(field)) {
                 done("Searching $query")
-            } else done("Opened search. Say “type …” to enter text")
-        }, 900)
+            } else if (++tries < 12) {
+                main.postDelayed({ poll() }, 300)
+            } else {
+                done("The search box didn't appear, Sir")
+            }
+        }
+        main.postDelayed({ poll() }, 400)
+    }
+
+    private fun clickNode(s: AccessibilityService, node: AccessibilityNodeInfo): Boolean {
+        var c: AccessibilityNodeInfo? = node
+        while (c != null && !c.isClickable) c = c.parent
+        if (c?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return true
+        val r = Rect().also { node.getBoundsInScreen(it) }
+        return tapAt(s, r.exactCenterX(), r.exactCenterY())
+    }
+
+    // ---------------- Reading the screen for the AI ----------------
+
+    /** Short description of what's visible in the current app, for the AI. Null if not available. */
+    fun screenSummary(ctx: Context): String? {
+        val s = KAccessibilityService.instance ?: return null
+        val app = currentApp(ctx) ?: return null
+        val root = s.rootInActiveWindow ?: return null
+        if (root.packageName?.toString() == ctx.packageName) return null
+        val appName = runCatching {
+            ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(app, 0)).toString()
+        }.getOrDefault(app)
+        val items = nodes(root)
+            .filter { it.isVisibleToUser }
+            .mapNotNull { n ->
+                val raw = (n.text?.toString()?.takeIf { it.isNotBlank() } ?: n.contentDescription?.toString() ?: "").trim()
+                if (raw.isBlank() || raw.length > 80) return@mapNotNull null
+                val kind = when {
+                    n.isEditable -> "text box"
+                    n.isClickable || n.parent?.isClickable == true -> "button"
+                    else -> "text"
+                }
+                "- $raw ($kind)"
+            }
+            .distinct()
+            .take(70)
+        return "$appName\n" + items.joinToString("\n")
+    }
+
+    // ---------------- Unlock with PIN ----------------
+
+    /**
+     * Types [pin] on the lock-screen keypad (which must already be showing) and presses enter.
+     * [done] gets (success, reason).
+     */
+    fun enterPin(pin: String, done: (Boolean, String) -> Unit) {
+        val s = KAccessibilityService.instance
+        if (s == null) {
+            done(false, "Accessibility for K is off, Sir, so I can't type your PIN.")
+            return
+        }
+        var attempts = 0
+        fun allNodes(): List<AccessibilityNodeInfo> {
+            val roots = runCatching { s.windows.mapNotNull { it.root } }.getOrDefault(emptyList()) +
+                listOfNotNull(s.rootInActiveWindow)
+            return roots.flatMap { nodes(it) }.filter { it.isVisibleToUser }
+        }
+        fun keyLabel(n: AccessibilityNodeInfo) =
+            (n.contentDescription?.toString()?.takeIf { it.isNotBlank() } ?: n.text?.toString() ?: "").trim()
+        fun keyFor(all: List<AccessibilityNodeInfo>, d: Char) = all.firstOrNull { n ->
+            val l = keyLabel(n)
+            l == d.toString() || (l.length <= 8 && l.firstOrNull() == d && l.drop(1).none { it.isDigit() })
+        }
+        fun attempt() {
+            val all = allNodes()
+            val keys = pin.map { keyFor(all, it) }
+            if (keys.any { it == null }) {
+                attempts++
+                if (attempts == 3) {
+                    // Keypad not visible yet: swipe up on the lock screen to reveal it.
+                    val dm = s.resources.displayMetrics
+                    swipe(s, dm.widthPixels / 2f, dm.heightPixels * 0.85f, dm.widthPixels / 2f, dm.heightPixels * 0.3f)
+                }
+                if (attempts < 10) main.postDelayed({ attempt() }, 400)
+                else done(false, "I couldn't find the PIN keypad on your lock screen, Sir. Your phone may not allow apps to type the PIN.")
+                return
+            }
+            keys.forEachIndexed { i, k ->
+                main.postDelayed({ k?.let { clickNode(s, it) } }, i * 140L)
+            }
+            main.postDelayed({
+                val enter = allNodes().firstOrNull { n ->
+                    keyLabel(n).lowercase() in setOf("enter", "ok", "done", "unlock", "confirm", "go")
+                }
+                enter?.let { clickNode(s, it) }
+                done(true, "")
+            }, pin.length * 140L + 300)
+        }
+        attempt()
     }
 }
