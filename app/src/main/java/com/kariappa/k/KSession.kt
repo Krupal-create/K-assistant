@@ -100,11 +100,12 @@ class KSession(private val ctx: Context, private val onEnded: () -> Unit) {
         }, 30_000)
     }
 
-    private fun online(): Boolean {
-        val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return false
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
+    /** True if the phone has internet. Never crashes: if Android won't say, assume online. */
+    private fun online(): Boolean = runCatching {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return@runCatching true
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return@runCatching false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(true)
 
     // ---------------- Speaking ----------------
 
