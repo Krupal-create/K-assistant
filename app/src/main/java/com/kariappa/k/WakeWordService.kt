@@ -63,6 +63,32 @@ class WakeWordService : Service() {
         var isRunning = false
             private set
 
+        /** Android muted K's microphone (K was restarted in the background). Opening K fixes it. */
+        @Volatile
+        var micBlocked = false
+
+        /** Shows "K stopped listening – tap to restart". Safe to call from anywhere. */
+        fun notifyRestart(ctx: Context) {
+            runCatching {
+                val nm = ctx.getSystemService(NotificationManager::class.java)
+                nm.createNotificationChannel(
+                    NotificationChannel(ALERT_CHANNEL_ID, "K pop-up", NotificationManager.IMPORTANCE_HIGH)
+                )
+                val pi = PendingIntent.getActivity(
+                    ctx, 13, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                val n = NotificationCompat.Builder(ctx, ALERT_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_k_small)
+                    .setContentTitle("K stopped listening")
+                    .setContentText("Tap to turn “Hey K” back on")
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .build()
+                nm.notify(RESTART_ID, n)
+            }
+        }
+
         /** True while K's floating panel is on screen. */
         @Volatile
         var panelVisible = false
@@ -129,7 +155,7 @@ class WakeWordService : Service() {
                     }
                 }
                 // Screen turned off: the panel can't be seen any more, so end the conversation.
-                Intent.ACTION_SCREEN_OFF -> if (session != null && panel?.isShown == true) session?.end()
+                Intent.ACTION_SCREEN_OFF -> session?.end()
             }
         }
     }
@@ -175,6 +201,12 @@ class WakeWordService : Service() {
         holdWakeLock()
         getSystemService(NotificationManager::class.java).cancel(RESTART_ID)
 
+        if (micBlocked) {
+            // This start came from the K app (foreground), so Android allows the mic again.
+            micBlocked = false
+            lastError = null
+            stopWake()
+        }
         if (intent?.action == ACTION_TALK) {
             startSession(intent.getStringExtra(EXTRA_TEXT))
         } else if (session == null) {
@@ -243,6 +275,12 @@ class WakeWordService : Service() {
                         lastError = "Microphone: $message"
                         stopWake()
                         scope.launch { delay(3000); startWake() }
+                    }
+                    override fun onSilenced() {
+                        micBlocked = true
+                        lastError = "Android muted K's microphone in the background. Open K once to fix it."
+                        updateNotification("Can't hear you. Open K to fix")
+                        showRestartNotice()
                     }
                 }).also { it.start() }
                 lastError = null
@@ -373,23 +411,7 @@ class WakeWordService : Service() {
     }
 
     /** Android refused to restart K in the background (e.g. after clearing recent apps): one tap fixes it. */
-    private fun showRestartNotice() {
-        runCatching {
-            createChannels()
-            val pi = PendingIntent.getActivity(
-                this, 13, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-            val n = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_k_small)
-                .setContentTitle("K stopped listening")
-                .setContentText("Tap to restart “Hey K”")
-                .setContentIntent(pi)
-                .setAutoCancel(true)
-                .build()
-            getSystemService(NotificationManager::class.java).notify(RESTART_ID, n)
-        }
-    }
+    private fun showRestartNotice() = notifyRestart(this)
 
     private fun showTapToTalk(intent: Intent) {
         val pi = PendingIntent.getActivity(this, 12, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

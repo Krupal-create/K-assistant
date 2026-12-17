@@ -118,7 +118,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         tick++
         // Android 14+ only lets a mic service start while K is on screen, so (re)start it here.
-        if (prefs.wakeEnabled && !WakeWordService.isRunning && granted(Manifest.permission.RECORD_AUDIO) && VoskModels.isReady(this)) {
+        // Starting from the foreground also gives K's mic full access again, if Android had muted it.
+        if (prefs.wakeEnabled && granted(Manifest.permission.RECORD_AUDIO) && VoskModels.isReady(this)) {
             WakeWordService.start(this)
         }
     }

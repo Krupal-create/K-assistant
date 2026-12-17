@@ -35,7 +35,9 @@ class KAccessibilityService : AccessibilityService() {
         if (now - lastCheck < 20_000) return
         lastCheck = now
         if (KPrefs(this).wakeEnabled && !WakeWordService.isRunning && VoskModels.isReady(this)) {
-            runCatching { WakeWordService.start(this) }
+            // Starting from here is often blocked (or given a muted mic) by Android; the detector reports
+            // a muted mic itself, and a refused start shows the "tap to restart" notice.
+            if (runCatching { WakeWordService.start(this) }.isFailure) WakeWordService.notifyRestart(this)
         }
     }
 

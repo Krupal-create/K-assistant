@@ -40,6 +40,8 @@ class MicLoop(
         fun onResult(text: String)
         fun onLevel(level: Float) {}
         fun onError(message: String)
+        /** Android is giving K pure silence (it blocks background apps from the mic). */
+        fun onSilenced() {}
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -76,6 +78,8 @@ class MicLoop(
                 val buf = ShortArray(1600) // 100 ms
                 var speechLevel = 1500.0   // running estimate of how loud your voice is
                 var lastPartial = ""
+                var zeroMs = 0
+                var reportedSilence = false
                 while (running) {
                     val n = mic.read(buf, 0, buf.size)
                     if (n <= 0) continue
@@ -84,6 +88,12 @@ class MicLoop(
                     var sum = 0.0
                     for (i in 0 until n) sum += buf[i].toDouble() * buf[i]
                     val rms = sqrt(sum / n)
+                    // A real room is never perfectly silent; exact zeros mean Android has muted K's mic.
+                    if (rms < 1.0) zeroMs += 100 else zeroMs = 0
+                    if (zeroMs >= 4000 && !reportedSilence) {
+                        reportedSilence = true
+                        post { listener.onSilenced() }
+                    }
                     if (rms > 120) speechLevel = speechLevel * 0.95 + rms * 0.05
                     val gain = if (rms < 60) 1.0 // silence: don't amplify the hiss
                     else (TARGET / speechLevel).coerceIn(1.0, boost.toDouble().coerceAtLeast(1.0))

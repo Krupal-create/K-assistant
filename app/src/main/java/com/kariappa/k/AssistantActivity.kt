@@ -100,6 +100,8 @@ class AssistantActivity : ComponentActivity() {
     override fun onDestroy() {
         isAlive = false
         if (current === this) current = null
+        // If this view was K's only screen, the conversation can't continue: go back to "Hey K".
+        if (!isChangingConfigurations && !WakeWordService.panelVisible) KBus.session?.end()
         super.onDestroy()
     }
 }
