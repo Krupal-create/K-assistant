@@ -61,6 +61,24 @@ class MicLoop(
 
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var running = false
+
+    // Last 3 seconds of audio, for taking a voice fingerprint of exactly what was just said.
+    private val ring = ShortArray(RATE * 3)
+    private var ringPos = 0
+    private var ringFilled = 0
+    private val ringLock = Any()
+
+    /** The most recent [ms] milliseconds of audio. */
+    fun snapshot(ms: Int): ShortArray = synchronized(ringLock) {
+        val len = minOf(RATE * ms / 1000, ringFilled)
+        val out = ShortArray(len)
+        var p = (ringPos - len + ring.size) % ring.size
+        for (i in 0 until len) {
+            out[i] = ring[p]
+            p = (p + 1) % ring.size
+        }
+        out
+    }
     private var thread: Thread? = null
 
     val isRunning get() = running
@@ -117,6 +135,13 @@ class MicLoop(
                         for (i in 0 until n) {
                             buf[i] = (buf[i] * gain).toInt().coerceIn(-32768, 32767).toShort()
                         }
+                    }
+                    synchronized(ringLock) {
+                        for (i in 0 until n) {
+                            ring[ringPos] = buf[i]
+                            ringPos = (ringPos + 1) % ring.size
+                        }
+                        ringFilled = minOf(ringFilled + n, ring.size)
                     }
                     val level = ((rms * gain) / 4000.0).coerceIn(0.0, 1.0).toFloat()
                     post { listener.onLevel(level) }

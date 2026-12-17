@@ -103,8 +103,20 @@ class KPrefs(context: Context) {
         get() = sp.getFloat("last_voice_score", -1f)
         set(v) = sp.edit().putFloat("last_voice_score", v).apply()
 
+    /** Your voice samples (fingerprints). First [voiceBaseCount] come from training; later ones are learned. */
+    var voiceSamples: List<FloatArray>
+        get() = sp.getString("voice_samples_v2", null)
+            ?.split(";")?.mapNotNull { VoiceId.decode(it) } ?: emptyList()
+        set(v) = sp.edit().putString("voice_samples_v2", v.joinToString(";") { VoiceId.encode(it) }).apply()
+
+    var voiceBaseCount: Int
+        get() = sp.getInt("voice_base_count", 0)
+        set(v) = sp.edit().putInt("voice_base_count", v).apply()
+
+    val voiceTrained: Boolean get() = voiceSamples.size >= 3
+
     /** Voice ID is on and trained. */
-    val voiceIdActive: Boolean get() = voiceLock && voiceProfile != null
+    val voiceIdActive: Boolean get() = voiceLock && voiceTrained
 
     // ---- Unlock with PIN ----
     var unlockEnabled: Boolean

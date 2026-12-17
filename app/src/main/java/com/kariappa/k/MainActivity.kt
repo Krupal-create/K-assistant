@@ -192,7 +192,7 @@ class MainActivity : ComponentActivity() {
         modelChoice = prefs.groqModel,
         resolvedModel = prefs.aiResolvedModel,
         pinSaved = prefs.pinEncrypted.isNotBlank(),
-        trained = prefs.voiceProfile != null,
+        trained = prefs.voiceTrained,
         voiceLock = prefs.voiceLock,
         consistency = prefs.voiceConsistency,
         lastScore = prefs.lastVoiceScore,
@@ -430,9 +430,18 @@ class MainActivity : ComponentActivity() {
                 SetupRow(
                     "Train my voice",
                     if (s.trained) String.format(java.util.Locale.ENGLISH, "Trained · consistency %.2f", s.consistency)
-                    else "Say “Hey K” 5 times so K knows it's you",
+                    else "Say “Hey K” 6 times so K knows it's you",
                     s.trained, if (s.trained) "Retrain" else "Train", showActionWhenDone = true,
                 ) { startActivity(Intent(this@MainActivity, VoiceEnrollActivity::class.java)) }
+                if (s.trained) {
+                    OutlinedButton(
+                        onClick = {
+                            startActivity(Intent(this@MainActivity, VoiceEnrollActivity::class.java).putExtra(VoiceEnrollActivity.EXTRA_TEST, true))
+                        },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    ) { Text("Test my voice", color = White) }
+                }
                 Divider()
                 ToggleRow(
                     "Only respond to my voice",
@@ -455,7 +464,7 @@ class MainActivity : ComponentActivity() {
                         value = threshold,
                         onValueChange = { threshold = it },
                         onValueChangeFinished = { prefs.voiceThreshold = threshold },
-                        valueRange = 0.25f..0.80f,
+                        valueRange = 0.15f..0.80f,
                         colors = SliderDefaults.colors(thumbColor = Orange, activeTrackColor = Orange),
                     )
                     Text(

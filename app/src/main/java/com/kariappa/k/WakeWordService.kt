@@ -263,31 +263,19 @@ class WakeWordService : Service() {
                     VoskModels.ensure(this@WakeWordService)
                 }
                 val model = withContext(Dispatchers.IO) { VoskHolder.get(this@WakeWordService) }
-                // Voice ID: load the voice-fingerprint model if you turned "only my voice" on.
-                val spk = if (prefs.voiceIdActive) withContext(Dispatchers.IO) { VoskHolder.speaker(this@WakeWordService) } else null
-                if (prefs.voiceIdActive && spk == null) lastError = "Voice ID model is missing. Open K → Voice ID → Retrain."
+                lastError = null
+                // Voice ID: make sure the voice-fingerprint model is ready if "only my voice" is on.
+                val voiceId = prefs.voiceIdActive &&
+                    withContext(Dispatchers.IO) { VoskHolder.speaker(this@WakeWordService) } != null
+                if (prefs.voiceIdActive && !voiceId) lastError = "Voice ID model is missing. Open K → Voice ID → Retrain."
                 if (paused || session != null) return@launch
                 wakeMic = MicLoop(model, GRAMMAR, prefs.micBoost, object : MicLoop.Listener {
                     override fun onPartial(text: String) {
-                        // Fast path only without Voice ID (the fingerprint arrives with the full result).
-                        if (spk == null && VoiceId.WAKE.containsMatchIn(text)) onWake(false)
+                        if (VoiceId.WAKE.containsMatchIn(text)) { if (voiceId) verifyThenWake() else onWake(false) }
                     }
                     override fun onResult(text: String) {
-                        if (VoiceId.WAKE.containsMatchIn(text)) onWake(false) else flashNote("Heard: “$text”")
-                    }
-                    override fun onSpeech(text: String, voice: FloatArray?) {
-                        if (spk == null) { onResult(text); return }
-                        if (!VoiceId.WAKE.containsMatchIn(text)) { flashNote("Heard: “$text”"); return }
-                        val profile = KPrefs(this@WakeWordService).voiceProfile
-                        if (voice == null || profile == null) {
-                            flashNote("Say “Hey K” a little slower, Sir, so I can check your voice")
-                            return
-                        }
-                        val p = KPrefs(this@WakeWordService)
-                        val score = VoiceId.cosine(voice, profile)
-                        p.lastVoiceScore = score
-                        if (score >= p.voiceThreshold) onWake(true)
-                        else flashNote(String.format(java.util.Locale.ENGLISH, "That didn't sound like you (%.2f, needs %.2f)", score, p.voiceThreshold))
+                        if (VoiceId.WAKE.containsMatchIn(text)) { if (voiceId) verifyThenWake() else onWake(false) }
+                        else flashNote("Heard: “$text”")
                     }
                     override fun onError(message: String) {
                         lastError = "Microphone: $message"
@@ -301,7 +289,6 @@ class WakeWordService : Service() {
                         showRestartNotice()
                     }
                 }).also { it.start() }
-                lastError = null
                 updateNotification(idleText())
             } catch (e: Throwable) {
                 lastError = "Couldn't load the voice model: ${e.javaClass.simpleName} ${e.message.orEmpty()}".take(160)
@@ -316,6 +303,36 @@ class WakeWordService : Service() {
     private fun stopWake() {
         wakeMic?.stop()
         wakeMic = null
+    }
+
+    private var verifying = false
+
+    /** "Hey K" heard with Voice ID on: fingerprint exactly what was just said and compare it with your voice. */
+    private fun verifyThenWake() {
+        if (verifying || session != null) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastTrigger < 2000) return
+        verifying = true
+        scope.launch {
+            delay(VoicePrint.CAPTURE_DELAY_MS) // let the whole "K" into the recording
+            val audio = wakeMic?.snapshot(VoicePrint.WINDOW_MS)
+            if (audio == null) { verifying = false; return@launch }
+            val prefs = KPrefs(this@WakeWordService)
+            val voice = withContext(Dispatchers.Default) { VoicePrint.fingerprint(this@WakeWordService, audio) }
+            verifying = false
+            if (voice == null) {
+                flashNote("I couldn't hear your voice clearly. Say “Hey K” again, Sir")
+                return@launch
+            }
+            val score = VoicePrint.score(voice, prefs.voiceSamples)
+            prefs.lastVoiceScore = score
+            if (score >= prefs.voiceThreshold) {
+                VoicePrint.learn(prefs, voice, score)
+                onWake(true)
+            } else {
+                flashNote(String.format(java.util.Locale.ENGLISH, "That didn't sound like you (%.2f, needs %.2f)", score, prefs.voiceThreshold))
+            }
+        }
     }
 
     private fun onWake(verified: Boolean) {
