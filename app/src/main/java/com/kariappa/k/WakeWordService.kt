@@ -47,6 +47,7 @@ class WakeWordService : Service() {
         private const val ALERT_CHANNEL_ID = "k_alert"
         private const val NOTIF_ID = 1
         const val ALERT_ID = 2
+        private const val RESTART_ID = 3
 
         private const val ACTION_STOP = "com.kariappa.k.STOP"
         private const val ACTION_PAUSE = "com.kariappa.k.PAUSE"
@@ -60,6 +61,11 @@ class WakeWordService : Service() {
 
         @Volatile
         var isRunning = false
+            private set
+
+        /** True while K's floating panel is on screen. */
+        @Volatile
+        var panelVisible = false
             private set
 
         /** Last problem, shown in K's settings and the test screen. */
@@ -117,8 +123,10 @@ class WakeWordService : Service() {
             when (i?.action) {
                 // You unlocked the phone during a conversation: move K from the lock screen to the panel.
                 Intent.ACTION_USER_PRESENT -> if (session != null && panel?.isShown != true && Settings.canDrawOverlays(this@WakeWordService)) {
-                    AssistantActivity.current?.finish()
-                    panel().show()
+                    if (panel().show()) {
+                        panelVisible = true
+                        AssistantActivity.current?.finish()
+                    }
                 }
                 // Screen turned off: the panel can't be seen any more, so end the conversation.
                 Intent.ACTION_SCREEN_OFF -> if (session != null && panel?.isShown == true) session?.end()
@@ -165,6 +173,7 @@ class WakeWordService : Service() {
         }
         isRunning = true
         holdWakeLock()
+        getSystemService(NotificationManager::class.java).cancel(RESTART_ID)
 
         if (intent?.action == ACTION_TALK) {
             startSession(intent.getStringExtra(EXTRA_TEXT))
@@ -184,8 +193,9 @@ class WakeWordService : Service() {
             ServiceCompat.startForeground(this, NOTIF_ID, buildNotification(idleText()), type)
             true
         } catch (e: Throwable) {
-            lastError = "Android blocked K's listener from starting (${e.javaClass.simpleName}). Open the K app once."
+            lastError = "Android stopped K from starting in the background (${e.javaClass.simpleName}). Opening K restarts it."
             Log.w(TAG, "Can't go foreground", e)
+            showRestartNotice()
             false
         }
     }
@@ -280,7 +290,10 @@ class WakeWordService : Service() {
 
         // Unlocked: the floating panel. Locked (or no overlay permission): the full-screen view.
         val panelShown = !locked && panel().show()
-        if (!panelShown && AssistantActivity.current == null) {
+        panelVisible = panelShown
+        if (panelShown) {
+            AssistantActivity.current?.finish() // the panel takes over from the full-screen view
+        } else if (AssistantActivity.current == null) {
             val intent = Intent(this, AssistantActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra(AssistantActivity.EXTRA_FROM_WAKE, true)
@@ -294,6 +307,7 @@ class WakeWordService : Service() {
     private fun onSessionEnded() {
         session = null
         panel?.hide()
+        panelVisible = false
         AssistantActivity.current?.finish()
         getSystemService(NotificationManager::class.java).cancel(ALERT_ID)
         updateNotification(idleText())
@@ -358,6 +372,25 @@ class WakeWordService : Service() {
         noteReset = scope.launch { delay(4000); updateNotification(idleText()) }
     }
 
+    /** Android refused to restart K in the background (e.g. after clearing recent apps): one tap fixes it. */
+    private fun showRestartNotice() {
+        runCatching {
+            createChannels()
+            val pi = PendingIntent.getActivity(
+                this, 13, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val n = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_k_small)
+                .setContentTitle("K stopped listening")
+                .setContentText("Tap to restart “Hey K”")
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build()
+            getSystemService(NotificationManager::class.java).notify(RESTART_ID, n)
+        }
+    }
+
     private fun showTapToTalk(intent: Intent) {
         val pi = PendingIntent.getActivity(this, 12, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
@@ -381,6 +414,7 @@ class WakeWordService : Service() {
         session?.end()
         session = null
         panel?.hide()
+        panelVisible = false
         runCatching { unregisterReceiver(screenReceiver) }
         runCatching { wakeLock?.release() }
         scope.cancel()

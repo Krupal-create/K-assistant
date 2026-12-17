@@ -21,13 +21,27 @@ class KAccessibilityService : AccessibilityService() {
             private set
     }
 
+    private var lastCheck = 0L
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        keepListenerAlive()
+    }
+
+    /** Android keeps Accessibility services running, so K uses this one to restart its listener if it was killed. */
+    private fun keepListenerAlive() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastCheck < 20_000) return
+        lastCheck = now
+        if (KPrefs(this).wakeEnabled && !WakeWordService.isRunning && VoskModels.isReady(this)) {
+            runCatching { WakeWordService.start(this) }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        keepListenerAlive()
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName || pkg == "com.android.systemui") return
         lastPackage = pkg

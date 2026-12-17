@@ -45,7 +45,7 @@ object GroqBrain {
 
     fun provider(key: String): Provider = when {
         key.startsWith("xai-") -> Provider("xAI Grok", "https://api.x.ai/v1",
-            listOf("grok-4-fast-non-reasoning", "grok-3-mini", "grok-4-fast", "grok-3", "grok-4"))
+            listOf("grok-4-1-fast-non-reasoning", "grok-4.1-fast-non-reasoning", "grok-4-fast-non-reasoning", "grok-4-1-fast", "grok-4.20-non-reasoning"))
         key.startsWith("sk-or-") -> Provider("OpenRouter", "https://openrouter.ai/api/v1",
             listOf("meta-llama/llama-3.3-70b-instruct:free", "openai/gpt-4o-mini", "google/gemini-2.0-flash-001"))
         key.startsWith("sk-") -> Provider("OpenAI", "https://api.openai.com/v1",
@@ -185,8 +185,7 @@ object GroqBrain {
             val modelProblem = code == 404 || (code == 400 && raw.contains("model", ignoreCase = true))
             if (attempt == 0 && modelProblem) {
                 val available = runCatching { modelsBlocking(key, p) }.getOrDefault(emptyList())
-                val next = p.preferred.firstOrNull { it in available && it != model }
-                    ?: available.firstOrNull { it != model && listOf("llama", "grok", "gpt", "gemini").any { k -> it.contains(k) } }
+                val next = pickBest(available.filter { it != model }, p)
                 if (next != null) {
                     model = next
                     if (prefs.groqModel == "auto") prefs.aiResolvedModel = next
@@ -199,6 +198,26 @@ object GroqBrain {
             throw AiException(reason)
         }
         throw AiException("The AI didn't answer, Sir.")
+    }
+
+    /** Best model for a voice assistant from what this key can use: fast, non-reasoning chat models first. */
+    private fun pickBest(available: List<String>, p: Provider): String? {
+        p.preferred.firstOrNull { it in available }?.let { return it }
+        val chat = available.filter { id ->
+            val l = id.lowercase()
+            listOf("llama", "grok", "gpt", "gemini", "qwen", "mistral").any { l.contains(it) } &&
+                listOf("code", "image", "vision", "embed", "tts", "whisper", "guard").none { l.contains(it) }
+        }
+        fun score(id: String): Int {
+            val l = id.lowercase()
+            var s = 0
+            if (l.contains("fast") || l.contains("instant") || l.contains("flash") || l.contains("mini")) s += 4
+            if (l.contains("non-reasoning")) s += 3
+            if (l.contains("reasoning") && !l.contains("non-reasoning")) s -= 3
+            if (l.contains("preview") || l.contains("beta")) s -= 1
+            return s
+        }
+        return chat.maxByOrNull { score(it) }
     }
 
     private fun currentModel(prefs: KPrefs, p: Provider): String {

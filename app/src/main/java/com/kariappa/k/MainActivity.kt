@@ -107,15 +107,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             KTheme {
-                LaunchedEffect(Unit) {
-                    // Show the loader at least briefly, and until K's voice engine is ready (max 2.5 s).
-                    val start = System.currentTimeMillis()
-                    delay(1100)
-                    while (speaker.englishVoices().isEmpty() && System.currentTimeMillis() - start < 2500) delay(100)
-                    ready = true
-                }
                 Crossfade(targetState = ready, label = "loader") { isReady ->
-                    if (isReady) HomeScreen() else KLoader()
+                    if (isReady) HomeScreen() else BootScreen(remember { bootChecks() }) { ready = true }
                 }
             }
         }
@@ -129,6 +122,16 @@ class MainActivity : ComponentActivity() {
             WakeWordService.start(this)
         }
     }
+
+    /** Real checks shown on the boot screen. */
+    private fun bootChecks(): List<Pair<String, Boolean>> = listOf(
+        "Voice engine online" to true,
+        "Microphone access" to granted(Manifest.permission.RECORD_AUDIO),
+        "Offline “Hey K” listener" to (VoskModels.isReady(this) && prefs.wakeEnabled),
+        "Floating panel permission" to Settings.canDrawOverlays(this),
+        "App control (Accessibility)" to ScreenControl.enabled,
+        "AI brain" to (prefs.groqKey.isNotBlank()),
+    )
 
     // ---------------- Helpers ----------------
 
@@ -259,6 +262,30 @@ class MainActivity : ComponentActivity() {
             WakeWordService.lastError?.let {
                 Text("Listener problem: $it", color = Orange, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
             }
+            KApp.lastCrash(this@MainActivity)?.let { crash ->
+                val clipboard = LocalClipboardManager.current
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = Panel1),
+                    modifier = Modifier.fillMaxWidth().padding(top = 14.dp).border(1.dp, Orange, RoundedCornerShape(18.dp)),
+                ) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text("K stopped unexpectedly", color = Orange, fontWeight = FontWeight.Bold)
+                        Text(
+                            crash.lines().take(4).joinToString("\n"),
+                            color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp),
+                        )
+                        Text("Copy this and send it to Claude so it can be fixed.", color = White, fontSize = 13.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                            FilledTonalButton(onClick = {
+                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(crash))
+                                toast("Copied")
+                            }) { Text("Copy details") }
+                            TextButton(onClick = { KApp.clearCrash(this@MainActivity); tick++ }) { Text("Dismiss") }
+                        }
+                    }
+                }
+            }
 
             // ---- AI brain ----
             Section("AI brain") {
@@ -361,6 +388,10 @@ class MainActivity : ComponentActivity() {
                 ) { on ->
                     prefs.wakeEnabled = on
                     if (on) WakeWordService.start(this@MainActivity) else WakeWordService.stop(this@MainActivity)
+                    if (on && !Settings.canDrawOverlays(this@MainActivity)) {
+                        toast("Allow “Display over other apps” so K can pop up when you say Hey K")
+                        open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                    }
                     tick++
                 }
                 Divider()

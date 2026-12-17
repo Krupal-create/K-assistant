@@ -1,13 +1,11 @@
 package com.kariappa.k
 
 import android.Manifest
-import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -84,10 +82,9 @@ class AssistantActivity : ComponentActivity() {
         maybeHandOver()
     }
 
-    /** If the phone is unlocked and the panel can be drawn, the panel takes over and this screen closes. */
+    /** If K's floating panel is already showing, it takes over and this screen closes. */
     private fun maybeHandOver() {
-        val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
-        if (!locked && Settings.canDrawOverlays(this)) finish()
+        if (WakeWordService.panelVisible) finish()
     }
 
     private fun showOverLockScreen() {
