@@ -464,16 +464,6 @@ class MainActivity : ComponentActivity() {
                 ) {
                     Image(painterResource(R.drawable.k_status_logo), contentDescription = "Talk to K", modifier = Modifier.size(32.dp))
                 }
-                // "AI" badge
-                Box(
-                    Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-2).dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(Brush.horizontalGradient(listOf(Orange, Color(0xFFFF7A2E))))
-                        .border(1.5.dp, Black, RoundedCornerShape(50))
-                        .padding(horizontal = 5.dp, vertical = 1.dp),
-                ) {
-                    Text("AI", color = White, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.5.sp)
-                }
             }
         }
     }
