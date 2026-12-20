@@ -289,7 +289,12 @@ class WakeWordService : Service() {
                         showRestartNotice()
                     }
                 }).also { it.start() }
+                // Loaded fine: clear an old "couldn't load" message.
+                if (lastError?.startsWith("Couldn't load the voice model") == true) lastError = null
                 updateNotification(idleText())
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // The loading was simply stopped (K closed or restarted) — not a real problem.
+                throw e
             } catch (e: Throwable) {
                 lastError = "Couldn't load the voice model: ${e.javaClass.simpleName} ${e.message.orEmpty()}".take(160)
                 Log.e(TAG, "Model load failed", e)

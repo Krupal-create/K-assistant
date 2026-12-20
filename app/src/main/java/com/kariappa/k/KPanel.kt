@@ -114,18 +114,37 @@ class KPanel(private val ctx: Context) {
         Handler(Looper.getMainLooper()).postDelayed({ if (v.isAttachedToWindow) runCatching { wm.removeView(v) } }, 600)
     }
 
+    /**
+     * The popup grows up out of the bottom-centre (where K's button is), with a soft overshoot,
+     * then its parts float in one after another and the sphere pops to life.
+     */
     private fun animateIn() {
         card.alpha = 0f
-        card.translationY = px(140).toFloat()
-        card.scaleX = 0.92f; card.scaleY = 0.92f
-        card.animate()
-            .alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
-            .setDuration(520)
-            .setInterpolator(android.view.animation.OvershootInterpolator(1.1f))
-            .start()
-        orb.scaleX = 0.3f; orb.scaleY = 0.3f; orb.alpha = 0f
-        orb.animate().scaleX(1f).scaleY(1f).alpha(1f).setStartDelay(160).setDuration(560)
-            .setInterpolator(android.view.animation.OvershootInterpolator(2f)).start()
+        card.scaleX = 0.35f; card.scaleY = 0.2f
+        card.translationY = px(60).toFloat()
+        val parts = (0 until card.childCount).map { card.getChildAt(it) }
+        parts.forEach { it.alpha = 0f; it.translationY = px(18).toFloat() }
+        orb.scaleX = 0.2f; orb.scaleY = 0.2f; orb.rotation = -90f
+
+        card.post {
+            card.pivotX = card.width / 2f
+            card.pivotY = card.height.toFloat()
+            card.animate()
+                .alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
+                .setDuration(560)
+                .setInterpolator(android.view.animation.OvershootInterpolator(1.2f))
+                .start()
+            parts.forEachIndexed { i, v ->
+                v.animate().alpha(1f).translationY(0f)
+                    .setStartDelay(180L + i * 70L).setDuration(380)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator(2f))
+                    .start()
+            }
+            orb.animate().scaleX(1f).scaleY(1f).rotation(0f)
+                .setStartDelay(260).setDuration(700)
+                .setInterpolator(android.view.animation.OvershootInterpolator(2.4f))
+                .start()
+        }
     }
 
     // ---------------- Layout ----------------

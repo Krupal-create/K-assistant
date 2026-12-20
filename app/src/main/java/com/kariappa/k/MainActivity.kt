@@ -50,6 +50,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.animation.animateContentSize
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
@@ -383,7 +384,7 @@ class MainActivity : ComponentActivity() {
         Box(
             Modifier.fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(start = 28.dp, end = 28.dp, top = 22.dp, bottom = 10.dp)
+                .padding(start = 28.dp, end = 28.dp, top = 22.dp, bottom = 8.dp)
         ) {
             Row(
                 Modifier.fillMaxWidth().height(62.dp)
@@ -398,7 +399,11 @@ class MainActivity : ComponentActivity() {
             }
             ActivateKButton(
                 Modifier.align(Alignment.Center).offset(y = (-14).dp)
-            ) { startActivity(Intent(this@MainActivity, AssistantActivity::class.java)) }
+            ) {
+                // Opens K's popup right here (the full-screen view is used only if the popup can't show).
+                if (Settings.canDrawOverlays(this@MainActivity)) WakeWordService.talk(this@MainActivity)
+                else startActivity(Intent(this@MainActivity, AssistantActivity::class.java))
+            }
         }
     }
 
@@ -419,50 +424,55 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The orange "activate K" button in the middle of the menu (does what Talk to K did). */
+    /** The "activate K" button in the middle of the menu: your K logo in an orange AI ring. */
     @Composable
     private fun ActivateKButton(modifier: Modifier, onClick: () -> Unit) {
         val interaction = remember { MutableInteractionSource() }
         val pressed by interaction.collectIsPressedAsState()
         val press by animateFloatAsState(if (pressed) 0.88f else 1f, spring(dampingRatio = 0.45f, stiffness = 500f), label = "press")
         val loop = rememberInfiniteTransition(label = "k")
-        val ring by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "ring")
-        val twinkle by loop.animateFloat(0.85f, 1.1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "twinkle")
+        val ring by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(2000, easing = LinearEasing)), label = "ring")
+        val spin by loop.animateFloat(0f, 360f, infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "spin")
+        val breathe by loop.animateFloat(0.94f, 1.04f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "breathe")
 
-        Box(modifier.size(84.dp), contentAlignment = Alignment.Center) {
-            // Pulse rings going out
+        Box(modifier.size(88.dp), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) {
                 val r = size.minDimension / 2f
+                // Soft orange glow + pulses going out
+                drawCircle(Brush.radialGradient(listOf(Orange.copy(alpha = 0.35f), Color.Transparent), center, r), r)
                 for (k in 0 until 2) {
                     val p = (ring + k * 0.5f) % 1f
-                    drawCircle(Orange.copy(alpha = (1f - p) * 0.45f), r * (0.62f + 0.38f * p), style = Stroke(2.dp.toPx()))
+                    drawCircle(Orange.copy(alpha = (1f - p) * 0.5f), r * (0.66f + 0.34f * p), style = Stroke(1.5.dp.toPx()))
                 }
             }
-            Box(
-                Modifier.size(64.dp).scale(press)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(Color(0xFFFF8A3D), Orange, Color(0xFFD83A00))))
-                    .border(2.dp, Black, CircleShape)
-                    .clickable(interaction, indication = null) { onClick() },
-                contentAlignment = Alignment.Center,
-            ) {
-                // AI spark: a big four-point star with a small one, slowly turning
-                Canvas(Modifier.size(34.dp)) {
-                    fun star(c: Offset, r: Float, a: Float) {
-                        val p = androidx.compose.ui.graphics.Path()
-                        for (i in 0 until 8) {
-                            val ang = Math.toRadians((a + i * 45.0)).toFloat()
-                            val rr = if (i % 2 == 0) r else r * 0.28f
-                            val x = c.x + kotlin.math.cos(ang) * rr
-                            val y = c.y + kotlin.math.sin(ang) * rr
-                            if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
-                        }
-                        p.close()
-                        drawPath(p, Color.White)
+            Box(Modifier.size(66.dp).scale(press * breathe), contentAlignment = Alignment.Center) {
+                // Spinning AI ring: orange → white → orange
+                Canvas(Modifier.fillMaxSize()) {
+                    rotate(spin) {
+                        drawCircle(
+                            Brush.sweepGradient(listOf(Orange, Color(0xFFFFB37A), Color.White, Orange, Color(0xFF7A2200), Orange)),
+                            size.minDimension / 2f,
+                        )
                     }
-                    val w = size.width
-                    star(Offset(w * 0.44f, w * 0.56f), w * 0.40f * twinkle, -90f)
-                    star(Offset(w * 0.80f, w * 0.20f), w * 0.17f * (2.05f - twinkle), -90f)
+                }
+                // Black core with your K logo
+                Box(
+                    Modifier.size(58.dp).clip(CircleShape)
+                        .background(Brush.radialGradient(listOf(Color(0xFF1E1410), Black)))
+                        .clickable(interaction, indication = null) { onClick() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(painterResource(R.drawable.k_status_logo), contentDescription = "Talk to K", modifier = Modifier.size(32.dp))
+                }
+                // "AI" badge
+                Box(
+                    Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-2).dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Brush.horizontalGradient(listOf(Orange, Color(0xFFFF7A2E))))
+                        .border(1.5.dp, Black, RoundedCornerShape(50))
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                ) {
+                    Text("AI", color = White, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.5.sp)
                 }
             }
         }
