@@ -174,7 +174,7 @@ class MainActivity : ComponentActivity() {
                         BootScreen { ready = true }
                     } else {
                         BackHandler(enabled = page == Page.SETTINGS) { page = Page.HOME }
-                        Column(Modifier.fillMaxSize().background(Black)) {
+                        Box(Modifier.fillMaxSize().background(Black)) {
                             AnimatedContent(
                                 targetState = page,
                                 transitionSpec = {
@@ -193,7 +193,7 @@ class MainActivity : ComponentActivity() {
                                                 fadeOut(tween(110, easing = FastOutLinearInEasing)))
                                     }.using(SizeTransform(clip = false))
                                 },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.fillMaxSize(),
                                 label = "page",
                             ) { p ->
                                 when (p) {
@@ -201,7 +201,8 @@ class MainActivity : ComponentActivity() {
                                     Page.SETUP, Page.SETTINGS -> FullPage(p)
                                 }
                             }
-                            if (page != Page.SETUP) BottomMenu()
+                            // The menu floats over the page: only the curved box shows, the rest is see-through.
+                            if (page != Page.SETUP) Box(Modifier.align(Alignment.BottomCenter)) { BottomMenu() }
                         }
                     }
                 }
@@ -330,7 +331,8 @@ class MainActivity : ComponentActivity() {
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         ) {
             Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 24.dp),
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                    .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 100.dp).navigationBarsPadding(),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
@@ -399,7 +401,7 @@ class MainActivity : ComponentActivity() {
             Triple(Page.SETTINGS, "Settings", Icons.Filled.Settings),
         )
         Box(
-            Modifier.fillMaxWidth().background(Black)
+            Modifier.fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 40.dp, vertical = 10.dp)
         ) {
@@ -824,7 +826,8 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
             }
-            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.height(if (p == Page.SETTINGS) 100.dp else 32.dp))
+            if (p == Page.SETTINGS) Spacer(Modifier.navigationBarsPadding())
         }
 
         if (showKeyDialog) {

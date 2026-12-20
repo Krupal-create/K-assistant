@@ -1,6 +1,10 @@
 package com.kariappa.k
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -166,71 +170,160 @@ fun ListeningScreen(onClose: () -> Unit) {
 }
 
 /** K's boot screen: the logo inside spinning rings and a percentage progress bar (no blank screen). */
+/**
+ * K's boot: scattered particles fly in and assemble into K's sphere while the
+ * logo forms in the middle, orbit rings lock on, and a segmented bar fills to 100 %.
+ * At 100 % a shockwave ring bursts out before the app appears.
+ */
 @Composable
 fun BootScreen(onDone: () -> Unit) {
     var target by remember { mutableIntStateOf(0) }
-    val spin = rememberInfiniteTransition(label = "boot")
-    val a1 by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "a1")
-    val a2 by spin.animateFloat(360f, 0f, infiniteRepeatable(tween(3600, easing = LinearEasing)), label = "a2")
-    val pulse by spin.animateFloat(0.85f, 1.1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "p")
-    val progress by animateFloatAsState(target / 100f, tween(120, easing = LinearEasing), label = "progress")
+    var burst by remember { mutableStateOf(false) }
+    val clock = rememberInfiniteTransition(label = "boot")
+    val t by clock.animateFloat(0f, 1000f, infiniteRepeatable(tween(1_000_000, easing = LinearEasing)), label = "t")
+    val progress by animateFloatAsState(target / 100f, tween(140, easing = LinearEasing), label = "progress")
+    val wave by animateFloatAsState(if (burst) 1f else 0f, tween(520, easing = FastOutSlowInEasing), label = "wave")
+
+    // Particle home positions (sphere) and random start positions (scattered).
+    val pts = remember {
+        val n = 150
+        val golden = Math.PI * (3 - Math.sqrt(5.0))
+        val rnd = java.util.Random(7)
+        List(n) { i ->
+            val y = 1 - (i / (n - 1f)) * 2
+            val rr = kotlin.math.sqrt(1 - y * y)
+            val th = golden * i
+            floatArrayOf(
+                (kotlin.math.cos(th) * rr).toFloat(), y, (kotlin.math.sin(th) * rr).toFloat(),
+                (rnd.nextFloat() * 2 - 1) * 3.2f, (rnd.nextFloat() * 2 - 1) * 3.2f,   // start x, y
+                rnd.nextFloat() * 0.45f,                                               // arrival delay
+            )
+        }
+    }
+    val stars = remember {
+        val rnd = java.util.Random(3)
+        List(60) { floatArrayOf(rnd.nextFloat(), rnd.nextFloat(), 0.3f + rnd.nextFloat() * 0.7f) }
+    }
 
     LaunchedEffect(Unit) {
-        // Smooth 0 → 100 %, a little faster at the start, like a real boot.
         while (target < 100) {
-            delay(if (target < 70) 14L else 22L)
+            delay(if (target < 70) 15L else 24L)
             target++
         }
-        delay(250)
+        burst = true
+        delay(480)
         onDone()
     }
 
-    Column(
-        Modifier.fillMaxSize().background(Black).padding(horizontal = 44.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Box(Modifier.size(230.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize()) {
-                val r = size.minDimension / 2f
-                drawCircle(
-                    Brush.radialGradient(listOf(Orange.copy(alpha = 0.28f * pulse), Color.Transparent), center, r),
-                    r, center,
-                )
-                for (k in 0 until 3) {
-                    drawArc(
-                        Orange, a1 + k * 120f, 70f, false,
-                        topLeft = Offset(center.x - r * 0.92f, center.y - r * 0.92f),
-                        size = Size(r * 1.84f, r * 1.84f),
-                        style = Stroke(width = 5f, cap = StrokeCap.Round),
-                    )
-                }
-                for (k in 0 until 24) {
-                    drawArc(
-                        White.copy(alpha = 0.55f), a2 + k * 15f, 6f, false,
-                        topLeft = Offset(center.x - r * 0.72f, center.y - r * 0.72f),
-                        size = Size(r * 1.44f, r * 1.44f),
-                        style = Stroke(width = 3f),
-                    )
-                }
+    Box(Modifier.fillMaxSize().background(Black)) {
+        // Drifting star dust
+        Canvas(Modifier.fillMaxSize()) {
+            stars.forEach { st ->
+                val y = ((st[1] - t * 0.012f * st[2]) % 1f + 1f) % 1f
+                drawCircle(White.copy(alpha = 0.10f + 0.25f * st[2]), 1.2f + st[2] * 1.6f, Offset(st[0] * size.width, y * size.height))
             }
-            Image(
-                painterResource(R.drawable.k_logo), contentDescription = "K",
-                modifier = Modifier.size((80 * pulse).dp),
-            )
         }
-        Spacer(Modifier.height(40.dp))
-        Text("$target%", color = White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(14.dp))
-        // Slider-style bar with a glowing knob at the end
-        Box(Modifier.fillMaxWidth().height(18.dp), contentAlignment = Alignment.CenterStart) {
-            Box(Modifier.fillMaxWidth().height(6.dp).background(Panel2, RoundedCornerShape(3.dp)))
-            Box(Modifier.fillMaxWidth(progress.coerceAtLeast(0.02f)).height(6.dp).background(Orange, RoundedCornerShape(3.dp)))
-            Canvas(Modifier.fillMaxWidth().height(18.dp)) {
-                val x = size.width * progress
-                drawCircle(Orange.copy(alpha = 0.35f), 16f, Offset(x, size.height / 2))
-                drawCircle(Orange, 9f, Offset(x, size.height / 2))
-                drawCircle(White, 4f, Offset(x, size.height / 2))
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 44.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(Modifier.size(270.dp), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val r = size.minDimension / 2f
+                    val base = r * 0.55f
+                    // Glow grows as K comes online
+                    drawCircle(
+                        Brush.radialGradient(listOf(Orange.copy(alpha = 0.10f + 0.25f * progress), Color.Transparent), center, r),
+                        r, center,
+                    )
+                    // Particles assembling into the sphere
+                    val ay = t * 0.6f
+                    val cY = kotlin.math.cos(ay); val sY = kotlin.math.sin(ay)
+                    pts.forEachIndexed { i, p ->
+                        val local = ((progress - p[5]) / 0.55f).coerceIn(0f, 1f)
+                        val e = 1f - (1f - local) * (1f - local) * (1f - local)        // ease-out
+                        val x1 = p[0] * cY + p[2] * sY
+                        val z1 = -p[0] * sY + p[2] * cY
+                        val hx = center.x + x1 * base
+                        val hy = center.y + p[1] * base
+                        val px = (center.x + p[3] * r) * (1 - e) + hx * e
+                        val py = (center.y + p[4] * r) * (1 - e) + hy * e
+                        val depth = (z1 * 0.5f + 0.5f).coerceIn(0f, 1f)
+                        val c = if (i % 9 == 0) Orange else White
+                        drawCircle(c.copy(alpha = (0.15f + 0.85f * e) * (0.35f + 0.65f * depth)), 1.4f + depth * 2.4f, Offset(px, py))
+                    }
+                    // Orbit rings with comets, locking on as progress grows
+                    for (k in 0 until 2) {
+                        val tilt = if (k == 0) 0.32f else 0.55f
+                        val rot = if (k == 0) 20f else -35f
+                        val ringR = r * (0.80f + 0.08f * k)
+                        rotate(rot, center) {
+                            drawOval(
+                                Orange.copy(alpha = 0.18f + 0.35f * progress),
+                                topLeft = Offset(center.x - ringR, center.y - ringR * tilt),
+                                size = Size(ringR * 2, ringR * 2 * tilt),
+                                style = Stroke(width = 2f),
+                            )
+                            val ang = t * (if (k == 0) 2.2f else -1.6f)
+                            val cx = center.x + kotlin.math.cos(ang) * ringR
+                            val cy = center.y + kotlin.math.sin(ang) * ringR * tilt
+                            drawCircle(Orange.copy(alpha = 0.35f), 9f, Offset(cx, cy))
+                            drawCircle(White, 3.5f, Offset(cx, cy))
+                        }
+                    }
+                    // Shockwave at 100 %
+                    if (wave > 0f) {
+                        drawCircle(
+                            Orange.copy(alpha = (1f - wave) * 0.9f), r * (0.4f + wave * 0.9f), center,
+                            style = Stroke(width = 6f * (1f - wave) + 1f),
+                        )
+                        drawCircle(White.copy(alpha = (1f - wave) * 0.25f), r * (0.4f + wave * 0.9f), center)
+                    }
+                }
+                // Logo forms in the centre
+                val logoIn = ((progress - 0.25f) / 0.6f).coerceIn(0f, 1f)
+                Image(
+                    painterResource(R.drawable.k_logo), contentDescription = "K",
+                    modifier = Modifier.size(78.dp)
+                        .graphicsLayer {
+                            val pop = 1f + 0.25f * kotlin.math.sin(wave * Math.PI.toFloat())
+                            scaleX = (0.4f + 0.6f * logoIn) * pop
+                            scaleY = (0.4f + 0.6f * logoIn) * pop
+                            alpha = logoIn
+                            rotationY = (1f - logoIn) * 90f
+                        },
+                )
+            }
+            Spacer(Modifier.height(34.dp))
+            Text(
+                "$target%", color = White, fontSize = 36.sp, fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp,
+            )
+            Spacer(Modifier.height(16.dp))
+            // Segmented bar: each block lights up, with a glowing head
+            Canvas(Modifier.fillMaxWidth().height(20.dp)) {
+                val segs = 28
+                val gap = 4.dp.toPx()
+                val w = (size.width - gap * (segs - 1)) / segs
+                val h = 8.dp.toPx()
+                val y = (size.height - h) / 2
+                val filled = progress * segs
+                for (i in 0 until segs) {
+                    val f = (filled - i).coerceIn(0f, 1f)
+                    val x = i * (w + gap)
+                    drawRoundRect(Panel2, Offset(x, y), Size(w, h), androidx.compose.ui.geometry.CornerRadius(h / 2))
+                    if (f > 0f) {
+                        val shimmer = 0.75f + 0.25f * kotlin.math.sin(t * 6f - i * 0.5f)
+                        drawRoundRect(
+                            Orange.copy(alpha = f * shimmer), Offset(x, y), Size(w, h),
+                            androidx.compose.ui.geometry.CornerRadius(h / 2),
+                        )
+                    }
+                }
+                val hx = (filled.coerceAtMost(segs.toFloat()) / segs) * size.width
+                drawCircle(Orange.copy(alpha = 0.30f), 18f, Offset(hx, size.height / 2))
+                drawCircle(White, 5f, Offset(hx, size.height / 2))
             }
         }
     }

@@ -57,6 +57,14 @@ class KPanel(private val ctx: Context) {
     private lateinit var confirmRow: LinearLayout
     private lateinit var orb: OrbView
 
+    private lateinit var card: LinearLayout
+    private lateinit var statusDot: View
+    private lateinit var edge: EdgeLightView
+    private lateinit var wave: WaveView
+    private lateinit var dots: ThinkingDots
+    private var dotPulse: android.animation.ObjectAnimator? = null
+    private var typer: android.animation.ValueAnimator? = null
+
     val isShown get() = root != null
 
     /** Returns false if the panel can't be shown (no overlay permission or an error). */
@@ -74,6 +82,7 @@ class KPanel(private val ctx: Context) {
             ).apply { gravity = Gravity.BOTTOM }
             wm.addView(view, lp)
             root = view
+            animateIn()
             tick()
             true
         } catch (e: Throwable) {
@@ -87,8 +96,36 @@ class KPanel(private val ctx: Context) {
     fun hide() {
         topOnScreen = 0
         main.removeCallbacksAndMessages(null)
-        root?.let { runCatching { wm.removeView(it) } }
+        dotPulse?.cancel(); typer?.cancel()
+        val v = root ?: return
         root = null
+        // Slide down and fade, then remove.
+        runCatching {
+            card.animate().cancel()
+            card.animate()
+                .translationY(card.height.toFloat() + px(40))
+                .alpha(0f).scaleX(0.96f).scaleY(0.96f)
+                .setDuration(240)
+                .setInterpolator(android.view.animation.AccelerateInterpolator(1.4f))
+                .withEndAction { runCatching { wm.removeView(v) } }
+                .start()
+        }.onFailure { runCatching { wm.removeView(v) } }
+        // Safety: make sure it's gone even if the animation never ends.
+        Handler(Looper.getMainLooper()).postDelayed({ if (v.isAttachedToWindow) runCatching { wm.removeView(v) } }, 600)
+    }
+
+    private fun animateIn() {
+        card.alpha = 0f
+        card.translationY = px(140).toFloat()
+        card.scaleX = 0.92f; card.scaleY = 0.92f
+        card.animate()
+            .alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+            .setDuration(520)
+            .setInterpolator(android.view.animation.OvershootInterpolator(1.1f))
+            .start()
+        orb.scaleX = 0.3f; orb.scaleY = 0.3f; orb.alpha = 0f
+        orb.animate().scaleX(1f).scaleY(1f).alpha(1f).setStartDelay(160).setDuration(560)
+            .setInterpolator(android.view.animation.OvershootInterpolator(2f)).start()
     }
 
     // ---------------- Layout ----------------
@@ -96,62 +133,102 @@ class KPanel(private val ctx: Context) {
     @SuppressLint("SetTextI18n")
     private fun build(): View {
         val orange = 0xFFFF5402.toInt()
-        val card = LinearLayout(ctx).apply {
+        card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = px(28).toFloat()
-                setColor(0xF5000000.toInt())
-                setStroke(px(1), 0x66FF5402)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xFA16110E.toInt(), 0xFA070707.toInt(), 0xFC000000.toInt()),
+            ).apply {
+                cornerRadius = px(30).toFloat()
+                setStroke(px(1), 0x55FF5402)
             }
-            setPadding(px(16), px(10), px(16), px(12))
+            setPadding(px(18), px(6), px(18), px(16))
+            clipToOutline = true
+            elevation = px(12).toFloat()
         }
 
-        // Header: logo · status · close
+        // Light that runs along the top edge (moves faster while thinking)
+        edge = EdgeLightView(ctx)
+        card.addView(edge, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(3)).apply {
+            setMargins(px(30), 0, px(30), px(8))
+        })
+
+        // Header: logo · status chip · close
         val header = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(ImageView(ctx).apply { setImageResource(R.drawable.k_logo) }, LinearLayout.LayoutParams(px(20), px(20)))
-        status = TextView(ctx).apply {
-            setTextColor(orange); textSize = 14f; typeface = Typeface.DEFAULT_BOLD
-            setPadding(px(10), 0, 0, 0)
+        header.addView(ImageView(ctx).apply { setImageResource(R.drawable.k_logo) }, LinearLayout.LayoutParams(px(22), px(22)))
+        val chip = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply { cornerRadius = px(50).toFloat(); setColor(0x22FF5402) }
+            setPadding(px(10), px(4), px(12), px(4))
         }
-        header.addView(status, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        statusDot = View(ctx).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(orange) }
+        }
+        chip.addView(statusDot, LinearLayout.LayoutParams(px(7), px(7)))
+        status = TextView(ctx).apply {
+            setTextColor(orange); textSize = 13f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            letterSpacing = 0.04f
+            setPadding(px(7), 0, 0, 0)
+        }
+        chip.addView(status)
+        header.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            setMargins(px(10), 0, 0, 0)
+        })
+        header.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
         val close = TextView(ctx).apply {
-            text = "✕"; setTextColor(0xFF9A9AA6.toInt()); textSize = 18f
-            setPadding(px(12), px(4), px(4), px(4))
-            setOnClickListener { KBus.session?.end() }
+            text = "✕"; setTextColor(0xFFBDBDC6.toInt()); textSize = 14f; gravity = Gravity.CENTER
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x1FFFFFFF) }
+            setOnClickListener {
+                animate().rotation(90f).setDuration(180).start()
+                KBus.session?.end()
+            }
             contentDescription = "Close K"
         }
-        header.addView(close)
+        header.addView(close, LinearLayout.LayoutParams(px(32), px(32)))
         card.addView(header)
 
         // Body: sphere · texts
         val body = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, px(6), 0, 0)
         }
         orb = OrbView(ctx).apply { setOnClickListener { KBus.session?.talkAgain() } }
-        body.addView(orb, LinearLayout.LayoutParams(px(96), px(96)))
+        body.addView(orb, LinearLayout.LayoutParams(px(100), px(100)))
         val texts = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(px(8), 0, 0, 0)
+            setPadding(px(10), 0, 0, 0)
+            layoutTransition = android.animation.LayoutTransition().apply { setDuration(220) }
         }
         heard = TextView(ctx).apply {
-            setTextColor(0x99FFFFFF.toInt()); textSize = 14f; maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+            setTextColor(0xB3FFFFFF.toInt()); textSize = 14f; maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+            typeface = Typeface.create("sans-serif", Typeface.ITALIC)
         }
         reply = TextView(ctx).apply {
-            setTextColor(Color.WHITE); textSize = 16f; setLineSpacing(0f, 1.15f)
+            setTextColor(Color.WHITE); textSize = 17f; setLineSpacing(0f, 1.18f)
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         }
         val replyScroll = object : ScrollView(ctx) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(px(170), View.MeasureSpec.AT_MOST))
+                super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(px(190), View.MeasureSpec.AT_MOST))
             }
-        }.apply { addView(reply) }
-        note = TextView(ctx).apply { setTextColor(0xD9FF5402.toInt()); textSize = 12f }
+        }.apply { addView(reply); isVerticalScrollBarEnabled = false }
+        wave = WaveView(ctx)
+        dots = ThinkingDots(ctx)
+        note = TextView(ctx).apply {
+            setTextColor(0xE6FF5402.toInt()); textSize = 12f
+            setPadding(px(10), px(4), px(10), px(4))
+            background = GradientDrawable().apply { cornerRadius = px(10).toFloat(); setColor(0x1AFF5402) }
+        }
         texts.addView(heard)
         texts.addView(replyScroll)
-        texts.addView(note)
+        texts.addView(wave, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(34)).apply { topMargin = px(4) })
+        texts.addView(dots, LinearLayout.LayoutParams(px(64), px(22)).apply { topMargin = px(4) })
+        texts.addView(note, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(6) })
         body.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         card.addView(body)
 
@@ -159,7 +236,7 @@ class KPanel(private val ctx: Context) {
         confirmRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, px(8), 0, 0)
+            setPadding(0, px(12), 0, 0)
             visibility = View.GONE
         }
         fun pill(label: String, filled: Boolean, onClick: () -> Unit) = TextView(ctx).apply {
@@ -167,17 +244,24 @@ class KPanel(private val ctx: Context) {
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
                 cornerRadius = px(50).toFloat()
-                if (filled) setColor(orange) else { setColor(Color.TRANSPARENT); setStroke(px(1), Color.WHITE) }
+                if (filled) setColor(orange) else { setColor(0x14FFFFFF); setStroke(px(1), 0x66FFFFFF) }
             }
-            setOnClickListener { onClick() }
+            setOnClickListener {
+                animate().scaleX(0.9f).scaleY(0.9f).setDuration(80).withEndAction {
+                    animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                    onClick()
+                }.start()
+            }
         }
-        val pillLp = { LinearLayout.LayoutParams(px(120), px(44)).apply { setMargins(px(6), 0, px(6), 0) } }
-        confirmRow.addView(pill("Yes", true) { KBus.session?.confirmYes() }, pillLp())
+        val pillLp = { LinearLayout.LayoutParams(0, px(46), 1f).apply { setMargins(px(6), 0, px(6), 0) } }
         confirmRow.addView(pill("No", false) { KBus.session?.confirmNo() }, pillLp())
+        confirmRow.addView(pill("Yes", true) { KBus.session?.confirmYes() }, pillLp())
         card.addView(confirmRow)
 
         return FrameLayout(ctx).apply {
-            setPadding(px(8), px(8), px(8), px(8) + navBarHeight())
+            setPadding(px(10), px(16), px(10), px(10) + navBarHeight())
+            clipChildren = false
+            clipToPadding = false
             addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
         }
@@ -192,12 +276,15 @@ class KPanel(private val ctx: Context) {
     // ---------------- Keeping it in sync with K ----------------
 
     private var last = ""
+    private var lastPhase: KState.Phase? = null
+    private var lastReply = ""
+    private var lastHeard = ""
 
     private fun tick() {
         val r = root ?: return
         val loc = IntArray(2)
         r.getLocationOnScreen(loc)
-        if (r.height > 0) topOnScreen = loc[1] + px(8)
+        if (r.height > 0) topOnScreen = loc[1] + px(16)
         val phase = KState.phase
         orb.mode = when (phase) {
             KState.Phase.LISTENING, KState.Phase.CONFIRM -> OrbMode.LISTENING
@@ -206,24 +293,159 @@ class KPanel(private val ctx: Context) {
             KState.Phase.IDLE -> OrbMode.IDLE
         }
         orb.level = KState.level
+        wave.level = KState.level
+        edge.mode = orb.mode
         val key = "$phase|${KState.heard}|${KState.reply}|${KState.note}|${KState.confirm}"
         if (key != last) {
             last = key
-            status.text = when (phase) {
-                KState.Phase.LISTENING -> "Listening…"
-                KState.Phase.CONFIRM -> "Say yes or no"
-                KState.Phase.THINKING -> "Thinking…"
-                KState.Phase.SPEAKING -> "K"
-                KState.Phase.IDLE -> ""
+            if (phase != lastPhase) {
+                lastPhase = phase
+                fadeSwap(status) {
+                    status.text = when (phase) {
+                        KState.Phase.LISTENING -> "Listening"
+                        KState.Phase.CONFIRM -> "Say yes or no"
+                        KState.Phase.THINKING -> "Thinking"
+                        KState.Phase.SPEAKING -> "Speaking"
+                        KState.Phase.IDLE -> "Ready"
+                    }
+                }
+                pulseDot(phase == KState.Phase.LISTENING || phase == KState.Phase.CONFIRM || phase == KState.Phase.THINKING)
+                wave.visibility = if (phase == KState.Phase.LISTENING || phase == KState.Phase.CONFIRM) View.VISIBLE else View.GONE
+                dots.visibility = if (phase == KState.Phase.THINKING) View.VISIBLE else View.GONE
             }
-            heard.text = KState.heard
-            heard.visibility = if (KState.heard.isBlank()) View.GONE else View.VISIBLE
-            reply.text = KState.reply
+            if (KState.heard != lastHeard) {
+                lastHeard = KState.heard
+                heard.visibility = if (KState.heard.isBlank()) View.GONE else View.VISIBLE
+                heard.text = if (KState.heard.isBlank()) "" else "“${KState.heard}”"
+            }
+            if (KState.reply != lastReply) {
+                lastReply = KState.reply
+                typeOut(KState.reply)
+            }
             note.text = KState.note
             note.visibility = if (KState.note.isBlank()) View.GONE else View.VISIBLE
-            confirmRow.visibility = if (KState.confirm != null) View.VISIBLE else View.GONE
+            val showConfirm = KState.confirm != null
+            if (showConfirm && confirmRow.visibility != View.VISIBLE) {
+                confirmRow.visibility = View.VISIBLE
+                for (i in 0 until confirmRow.childCount) {
+                    val c = confirmRow.getChildAt(i)
+                    c.scaleX = 0.6f; c.scaleY = 0.6f; c.alpha = 0f
+                    c.animate().scaleX(1f).scaleY(1f).alpha(1f).setStartDelay(60L * i).setDuration(320)
+                        .setInterpolator(android.view.animation.OvershootInterpolator(2.2f)).start()
+                }
+            } else if (!showConfirm) confirmRow.visibility = View.GONE
         }
-        main.postDelayed({ tick() }, 60)
+        main.postDelayed({ tick() }, 50)
+    }
+
+    /** Fade a view out, change it, fade it back in with a small lift. */
+    private fun fadeSwap(v: View, change: () -> Unit) {
+        v.animate().cancel()
+        v.animate().alpha(0f).translationY(-px(4).toFloat()).setDuration(110).withEndAction {
+            change()
+            v.translationY = px(4).toFloat()
+            v.animate().alpha(1f).translationY(0f).setDuration(200).start()
+        }.start()
+    }
+
+    private fun pulseDot(on: Boolean) {
+        dotPulse?.cancel()
+        statusDot.alpha = 1f
+        if (!on) return
+        dotPulse = android.animation.ObjectAnimator.ofFloat(statusDot, View.ALPHA, 1f, 0.25f).apply {
+            duration = 650
+            repeatMode = android.animation.ValueAnimator.REVERSE
+            repeatCount = android.animation.ValueAnimator.INFINITE
+            start()
+        }
+    }
+
+    /** K's reply appears word by word, like it's being spoken. */
+    private fun typeOut(text: String) {
+        typer?.cancel()
+        if (text.isBlank()) { reply.text = ""; return }
+        reply.alpha = 1f
+        val dur = (text.length * 14L).coerceIn(250L, 1400L)
+        typer = android.animation.ValueAnimator.ofInt(0, text.length).apply {
+            duration = dur
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener { reply.text = text.substring(0, it.animatedValue as Int) }
+            start()
+        }
+    }
+}
+
+/** A thin light that sweeps along the top of the panel. */
+class EdgeLightView(ctx: Context) : View(ctx) {
+    var mode: OrbMode = OrbMode.IDLE
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val start = SystemClock.uptimeMillis()
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val t = (SystemClock.uptimeMillis() - start) / 1000f
+        val speed = when (mode) { OrbMode.THINKING -> 1.6f; OrbMode.SPEAKING -> 0.9f; OrbMode.LISTENING -> 0.6f; else -> 0.35f }
+        val w = width.toFloat(); val h = height.toFloat()
+        val pos = ((t * speed) % 1f) * (w * 1.6f) - w * 0.3f
+        paint.shader = android.graphics.LinearGradient(
+            pos - w * 0.3f, 0f, pos + w * 0.3f, 0f,
+            intArrayOf(Color.TRANSPARENT, 0xFFFF5402.toInt(), Color.WHITE, 0xFFFF5402.toInt(), Color.TRANSPARENT),
+            floatArrayOf(0f, 0.35f, 0.5f, 0.65f, 1f), Shader.TileMode.CLAMP,
+        )
+        canvas.drawRoundRect(0f, 0f, w, h, h, h, paint)
+        postInvalidateOnAnimation()
+    }
+}
+
+/** Live voice bars while K listens. */
+class WaveView(ctx: Context) : View(ctx) {
+    var level = 0f
+    private val bars = 28
+    private val hist = FloatArray(bars)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+    private var lastPush = 0L
+    private val start = SystemClock.uptimeMillis()
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val now = SystemClock.uptimeMillis()
+        if (now - lastPush > 45) {
+            lastPush = now
+            System.arraycopy(hist, 1, hist, 0, bars - 1)
+            hist[bars - 1] = level.coerceIn(0f, 1f)
+        }
+        val t = (now - start) / 1000f
+        val gap = width / bars.toFloat()
+        paint.strokeWidth = gap * 0.5f
+        val cy = height / 2f
+        for (i in 0 until bars) {
+            val idle = 0.08f + 0.05f * kotlin.math.sin(t * 3f + i * 0.5f)
+            val v = maxOf(idle, hist[i])
+            val half = (height * 0.45f) * v
+            val fade = 0.35f + 0.65f * (i / (bars - 1f))
+            paint.color = if (hist[i] > 0.2f) 0xFFFF5402.toInt() else Color.WHITE
+            paint.alpha = (fade * 255).toInt()
+            val x = gap * i + gap / 2
+            canvas.drawLine(x, cy - half, x, cy + half, paint)
+        }
+        postInvalidateOnAnimation()
+    }
+}
+
+/** Three bouncing dots while K is thinking. */
+class ThinkingDots(ctx: Context) : View(ctx) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val start = SystemClock.uptimeMillis()
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val t = (SystemClock.uptimeMillis() - start) / 1000f
+        val r = height * 0.16f
+        for (i in 0 until 3) {
+            val ph = t * 6f - i * 0.7f
+            val up = maxOf(0f, kotlin.math.sin(ph))
+            paint.color = if (i == 1) Color.WHITE else 0xFFFF5402.toInt()
+            paint.alpha = (110 + 145 * up).toInt()
+            canvas.drawCircle(r * 1.5f + i * r * 3.6f, height * 0.6f - up * height * 0.3f, r, paint)
+        }
+        postInvalidateOnAnimation()
     }
 }
 

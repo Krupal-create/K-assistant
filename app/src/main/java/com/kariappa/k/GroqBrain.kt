@@ -83,7 +83,7 @@ object GroqBrain {
           use "ask" for ONE missing detail at a time. Sign off with the user's name only if you know it.
 
         Talking:
-        - "answer": "reply" — answer questions or chat. It is spoken aloud: under 70 words, natural speech, no markdown, no lists, no emojis.
+        - "answer": "reply" — answer questions or chat. It is spoken aloud: under 70 words (up to 150 when reading or summarising the screen), natural speech, no markdown, no lists, no emojis.
         - "ask": "reply" — a short question when you need more information.
 
         Operating the app on screen (only when a SCREEN section is given and the request is about that app):
@@ -95,6 +95,16 @@ object GroqBrain {
           SAFETY: for any step that deletes, removes, clears, discards, uninstalls, signs out, blocks, archives or pays,
           set "confirm": true and make "reply" the yes/no question for the user (e.g. "Shall I delete this note, Sir?").
         - "done": "reply" — the on-screen task is finished.
+
+        Reading and assisting with the screen (when a SCREEN section is given):
+        - SCREEN is exactly what the user sees right now in the open app, top to bottom. "this", "here", "it", "on my screen",
+          "this message/email/page/post" refer to SCREEN.
+        - You can READ it ("read this", "what does it say"), SUMMARISE it, EXPLAIN it, TRANSLATE it, find something in it
+          ("what's the total", "when is the meeting"), suggest or write a REPLY to it, check it for mistakes, or advise on it.
+          Answer from SCREEN with "answer". When reading aloud or summarising screen content you may use up to 150 words.
+        - If the answer is further down, use "screen" with "scroll" "down" first, then answer from the new SCREEN.
+        - To reply on the user's behalf, write the text and use screen steps (tap the reply box, type, then send with confirm).
+        - Never invent screen content. If SCREEN doesn't show it, say so.
 
         - "unknown": "reply" explaining briefly why you can't do it.
         Use earlier messages to resolve follow-ups ("and tomorrow?", "call him", "make it shorter").
@@ -162,7 +172,7 @@ object GroqBrain {
             val body = JSONObject()
                 .put("model", model)
                 .put("temperature", 0.3)
-                .put("max_tokens", 900)
+                .put("max_tokens", 1200)
                 .put("messages", messages)
             val (code, raw) = try {
                 http("POST", "${p.base}/chat/completions", key, body.toString())

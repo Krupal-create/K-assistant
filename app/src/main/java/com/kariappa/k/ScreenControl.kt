@@ -346,23 +346,36 @@ object ScreenControl {
         val appName = runCatching {
             ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(app, 0)).toString()
         }.getOrDefault(app)
-        val items = nodes(root)
-            .filter { it.isVisibleToUser }
+        // Everything readable on screen, top to bottom: buttons, boxes AND the actual content
+        // (messages, email bodies, articles), so K can read, explain and act on it.
+        val visible = nodes(root).filter { it.isVisibleToUser }
+        val rect = android.graphics.Rect()
+        val items = visible
             .mapNotNull { n ->
                 val hint = if (n.isEditable) n.hintText?.toString().orEmpty() else ""
-                val raw = (n.text?.toString()?.takeIf { it.isNotBlank() } ?: n.contentDescription?.toString() ?: hint).trim()
-                if (raw.isBlank() || raw.length > 80) return@mapNotNull null
+                val raw = (n.text?.toString()?.takeIf { it.isNotBlank() } ?: n.contentDescription?.toString() ?: hint)
+                    .replace(Regex("\\s+"), " ").trim()
+                if (raw.isBlank()) return@mapNotNull null
                 val kind = when {
                     n.isEditable -> if (hint.isNotBlank() && hint != raw) "text box: $hint" else "text box"
                     n.isLongClickable && !n.isClickable -> "item"
                     n.isClickable || n.parent?.isClickable == true -> "button"
                     else -> "text"
                 }
-                "- $raw ($kind)"
+                // Short labels stay whole; long content is kept (trimmed) for reading.
+                val shown = if (raw.length > 600) raw.take(600) + "…" else raw
+                n.getBoundsInScreen(rect)
+                Triple(rect.top, rect.left, "- $shown ($kind)")
             }
+            .sortedWith(compareBy({ it.first / 24 }, { it.second }))   // reading order
+            .map { it.third }
             .distinct()
-            .take(90)
-        return "$appName\n" + items.joinToString("\n")
+        val out = StringBuilder()
+        for (line in items) {
+            if (out.length + line.length > 7000) { out.append("- … more below (scroll to see)\n"); break }
+            out.append(line).append('\n')
+        }
+        return "$appName\n" + out.toString().trimEnd()
     }
 
     // ---------------- Unlock with PIN ----------------
