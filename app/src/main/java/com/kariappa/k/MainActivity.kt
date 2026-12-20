@@ -394,30 +394,36 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun BottomMenu() {
-        val items = listOf(Page.HOME to "Home", Page.SETTINGS to "Settings")
+        val items = listOf(
+            Triple(Page.HOME, "Home", Icons.Filled.Home),
+            Triple(Page.SETTINGS, "Settings", Icons.Filled.Settings),
+        )
         Box(
             Modifier.fillMaxWidth().background(Black)
                 .navigationBarsPadding()
                 .padding(horizontal = 40.dp, vertical = 10.dp)
         ) {
             Row(
-                Modifier.fillMaxWidth().height(56.dp)
-                    .clip(RoundedCornerShape(28.dp))
+                Modifier.fillMaxWidth().height(62.dp)
+                    .clip(RoundedCornerShape(31.dp))
                     .background(Panel1)
-                    .border(1.dp, Panel2, RoundedCornerShape(28.dp)),
+                    .border(1.dp, Panel2, RoundedCornerShape(31.dp)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                items.forEach { (target, label) ->
+                items.forEach { (target, label, icon) ->
                     val selected = target == page
                     val tint by animateColorAsState(if (selected) Orange else Muted, tween(300), label = "tint")
                     val grow by animateFloatAsState(if (selected) 1.08f else 1f, spring(dampingRatio = 0.5f, stiffness = 400f), label = "grow")
-                    Box(
+                    Column(
                         Modifier.weight(1f).fillMaxHeight()
                             .clickable(remember { MutableInteractionSource() }, indication = null) { page = target },
-                        contentAlignment = Alignment.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
+                        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp).scale(grow))
+                        Spacer(Modifier.height(2.dp))
                         Text(
-                            label, color = tint, fontSize = 16.sp, modifier = Modifier.scale(grow),
+                            label, color = tint, fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         )
                     }
@@ -1005,8 +1011,7 @@ class MainActivity : ComponentActivity() {
     private fun StatusCard(s: UiState) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-                .background(Brush.linearGradient(listOf(Orange.copy(alpha = 0.22f), Panel1)))
-                .border(1.dp, Orange.copy(alpha = 0.18f), RoundedCornerShape(24.dp))
+                .background(Orange)
                 .padding(16.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1014,9 +1019,9 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(if (s.wake) "K is listening" else "K is resting", color = White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    Text(if (s.wake) "Say “Hey K” anytime" else "Turn on Hey K below", color = Muted, fontSize = 13.sp)
+                    Text(if (s.wake) "Say “Hey K” anytime" else "Turn on Hey K below", color = White.copy(alpha = 0.9f), fontSize = 13.sp)
                 }
-                Box(Modifier.size(10.dp).clip(CircleShape).background(if (s.wake) Color(0xFF3DDC84) else Muted))
+                Box(Modifier.size(10.dp).clip(CircleShape).background(if (s.wake) White else White.copy(alpha = 0.4f)))
             }
             Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatChip("AI", if (s.key.isBlank()) "No key" else if (s.aiOk) "Ready" else "Check", s.aiOk, Modifier.weight(1f))
@@ -1027,6 +1032,7 @@ class MainActivity : ComponentActivity() {
                 onClick = { startActivity(Intent(this@MainActivity, WakeTestActivity::class.java)) },
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(46.dp),
                 shape = RoundedCornerShape(50),
+                border = androidx.compose.foundation.BorderStroke(1.dp, White),
             ) {
                 Icon(Icons.Filled.PlayArrow, null, tint = White, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -1038,11 +1044,11 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun StatChip(label: String, value: String, good: Boolean, modifier: Modifier) {
         Column(
-            modifier.clip(RoundedCornerShape(14.dp)).background(Black.copy(alpha = 0.35f)).padding(vertical = 8.dp),
+            modifier.clip(RoundedCornerShape(14.dp)).background(White.copy(alpha = if (good) 0.25f else 0.14f)).padding(vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(value, color = if (good) Orange else White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text(label, color = Muted, fontSize = 11.sp)
+            Text(value, color = White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = White.copy(alpha = 0.85f), fontSize = 11.sp)
         }
     }
 

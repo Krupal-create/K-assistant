@@ -12,8 +12,8 @@ android {
         applicationId = "com.kariappa.k"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "7.0"
+        versionCode = 18
+        versionName = "7.1"
     }
 
     buildTypes {
