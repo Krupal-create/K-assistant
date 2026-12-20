@@ -18,6 +18,9 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -173,15 +176,20 @@ class MainActivity : ComponentActivity() {
                             AnimatedContent(
                                 targetState = page,
                                 transitionSpec = {
-                                    // Moving "right" (Home → Settings) slides in from the right; back slides from the left.
-                                    val forward = targetState.ordinal > initialState.ordinal
-                                    val dur = 420
-                                    (slideInHorizontally(tween(dur, easing = FastOutSlowInEasing)) { w -> if (forward) w / 3 else -w / 3 } +
-                                        fadeIn(tween(dur)) +
-                                        scaleIn(tween(dur, easing = FastOutSlowInEasing), initialScale = 0.96f)) togetherWith
-                                        (slideOutHorizontally(tween(dur, easing = FastOutSlowInEasing)) { w -> if (forward) -w / 3 else w / 3 } +
-                                            fadeOut(tween(dur / 2)) +
-                                            scaleOut(tween(dur), targetScale = 0.96f))
+                                    if (initialState == Page.SETUP) {
+                                        // Setup finished: the new Home grows in while setup recedes.
+                                        (fadeIn(tween(420, delayMillis = 120)) +
+                                            scaleIn(tween(520, delayMillis = 120, easing = FastOutSlowInEasing), initialScale = 0.85f)) togetherWith
+                                            (fadeOut(tween(200)) + scaleOut(tween(320), targetScale = 1.08f))
+                                    } else {
+                                        // Material "shared axis": slide + fade through, direction follows the menu.
+                                        val forward = targetState.ordinal > initialState.ordinal
+                                        val ease = FastOutSlowInEasing
+                                        (slideInHorizontally(tween(380, easing = ease)) { w -> if (forward) w / 5 else -w / 5 } +
+                                            fadeIn(tween(260, delayMillis = 110, easing = LinearOutSlowInEasing))) togetherWith
+                                            (slideOutHorizontally(tween(380, easing = ease)) { w -> if (forward) -w / 5 else w / 5 } +
+                                                fadeOut(tween(110, easing = FastOutLinearInEasing)))
+                                    }.using(SizeTransform(clip = false))
                                 },
                                 modifier = Modifier.weight(1f),
                                 label = "page",
@@ -197,12 +205,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-
-    override fun onStop() {
-        super.onStop()
-        // The first-time setup page has been seen: from now on K opens on the Home screen.
-        if (ready && page == Page.SETUP) prefs.onboarded = true
     }
 
     override fun onResume() {
@@ -272,6 +274,16 @@ class MainActivity : ComponentActivity() {
         private val setupChecks get() = listOf(mic && notifications, modelReady, overlay, accessibility, battery, fullScreen)
         val setupDone get() = setupChecks.count { it }
         val setupTotal get() = setupChecks.size
+
+        /** What must be done before first-time setup can finish: permissions, then the AI brain. */
+        val requiredMissing: List<String>
+            get() = buildList {
+                if (!(mic && notifications)) add("Microphone & notifications")
+                if (!modelReady) add("Offline voice model")
+                if (!overlay) add("Display over other apps")
+                if (!accessibility) add("Control apps (Accessibility)")
+                if (key.isBlank()) add("AI brain API key")
+            }
     }
 
     private fun readState() = UiState(
@@ -380,31 +392,31 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun BottomMenu() {
-        val items = listOf(
-            Triple(Page.HOME, "Home", Icons.Filled.Home),
-            Triple(Page.SETTINGS, "Settings", Icons.Filled.Settings),
-        )
-        Column(Modifier.fillMaxWidth().background(Panel1)) {
-            HorizontalDivider(color = Panel2, thickness = 0.5.dp)
+        val items = listOf(Page.HOME to "Home", Page.SETTINGS to "Settings")
+        Box(
+            Modifier.fillMaxWidth().background(Black)
+                .navigationBarsPadding()
+                .padding(horizontal = 40.dp, vertical = 10.dp)
+        ) {
             Row(
-                Modifier.fillMaxWidth().navigationBarsPadding().height(64.dp).padding(horizontal = 40.dp),
+                Modifier.fillMaxWidth().height(56.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Panel1)
+                    .border(1.dp, Panel2, RoundedCornerShape(28.dp)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                items.forEach { (target, label, icon) ->
+                items.forEach { (target, label) ->
                     val selected = target == page
                     val tint by animateColorAsState(if (selected) Orange else Muted, tween(300), label = "tint")
-                    val grow by animateFloatAsState(if (selected) 1.12f else 1f, spring(dampingRatio = 0.5f, stiffness = 400f), label = "grow")
-                    Column(
+                    val grow by animateFloatAsState(if (selected) 1.08f else 1f, spring(dampingRatio = 0.5f, stiffness = 400f), label = "grow")
+                    Box(
                         Modifier.weight(1f).fillMaxHeight()
                             .clickable(remember { MutableInteractionSource() }, indication = null) { page = target },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(26.dp).scale(grow))
-                        Spacer(Modifier.height(3.dp))
                         Text(
-                            label, color = tint, fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            label, color = tint, fontSize = 16.sp, modifier = Modifier.scale(grow),
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         )
                     }
                 }
@@ -496,7 +508,6 @@ class MainActivity : ComponentActivity() {
             }
             ProblemCards()
 
-            if (p == Page.SETUP) {
             GroupLabel("Get ready")
             // ---- Setup ----
             Section("Phone permissions", Icons.Filled.Build, "${s.setupDone} of ${s.setupTotal} ready", collapsible = p == Page.SETTINGS, startOpen = s.setupDone < s.setupTotal) {
@@ -570,9 +581,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-
-            }
-            GroupLabel("Assistant")
             // ---- AI brain ----
             Section("AI brain", Icons.Filled.Star, "Answers, emails and actions inside apps") {
                 AiKeyCard(
@@ -584,6 +592,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
+            GroupLabel("Listening")
             // ---- Hey K ----
             Section("Hey K", Icons.Filled.Notifications, if (s.wake) "Listening for your wake word" else "Off") {
                 ToggleRow(
@@ -623,12 +632,6 @@ class MainActivity : ComponentActivity() {
                     valueRange = 1f..6f, steps = 4,
                     colors = SliderDefaults.colors(thumbColor = Orange, activeTrackColor = Orange),
                 )
-            }
-
-            GroupLabel("Voice")
-            // ---- K's voice ----
-            Section("K's voice", Icons.Filled.Person, "${VoiceStyle.of(s.voiceStyle).title} · " + (GROK_VOICES.firstOrNull { it.first == s.grokVoice }?.second?.let { "$it (Grok)" } ?: "phone voice")) {
-                VoiceCharacter(s)
             }
 
             // ---- Voice ID ----
@@ -684,6 +687,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            GroupLabel("Voice")
+            // ---- K's voice ----
+            Section("K's voice", Icons.Filled.Person, (GROK_VOICES.firstOrNull { it.first == s.grokVoice }?.second?.let { "$it · Grok voice" } ?: "${VoiceStyle.of(s.voiceStyle).title} · phone voice")) {
+                VoiceCharacter(s)
+            }
+
             GroupLabel("Privacy & access")
             // ---- Security ----
             Section("Security", Icons.Filled.Lock, if (s.unlockOn && s.pinSaved) "Voice unlock on" else "Voice unlock off") {
@@ -710,81 +719,6 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            if (p == Page.SETTINGS) {
-            // ---- Setup ----
-            Section("Phone permissions", Icons.Filled.Build, "${s.setupDone} of ${s.setupTotal} ready", collapsible = p == Page.SETTINGS, startOpen = s.setupDone < s.setupTotal) {
-                SetupRow("Microphone & notifications", "So K can hear you and show its listener", s.mic && s.notifications, "Allow") {
-                    val perms = buildList {
-                        add(Manifest.permission.RECORD_AUDIO)
-                        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-                    }
-                    permLauncher.launch(perms.toTypedArray())
-                }
-                Divider()
-                SetupRow(
-                    "Offline voice model",
-                    when {
-                        downloading -> "Downloading… $progress%"
-                        s.modelReady -> "“Hey K” works even without internet"
-                        else -> "Free, about 36 MB (use Wi-Fi). Needed for “Hey K”"
-                    },
-                    s.modelReady,
-                    if (downloading) null else "Download",
-                ) {
-                    scope.launch {
-                        downloading = true
-                        progress = 0
-                        try {
-                            VoskModels.download(applicationContext) { progress = it }
-                            toast("Voice model ready")
-                        } catch (e: Exception) {
-                            toast("Download failed: ${e.message}")
-                        } finally {
-                            downloading = false
-                            tick++
-                        }
-                    }
-                }
-                Divider()
-                SetupRow("Display over other apps", "So K's panel can stay on screen over any app", s.overlay, "Open") {
-                    open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                }
-                Divider()
-                SetupRow(
-                    "Control apps (Accessibility)",
-                    "Lets K search, tap, type, lock and unlock. If it's greyed out: phone Settings → Apps → K → ⋮ → Allow restricted settings",
-                    s.accessibility, "Open",
-                ) { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                Divider()
-                SetupRow("No battery restrictions", "Stops Android from stopping K", s.battery, "Open") {
-                    open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                }
-                if (Build.VERSION.SDK_INT >= 34) {
-                    Divider()
-                    SetupRow("Show on lock screen", "Lets “Hey K” wake the screen while locked", s.fullScreen, "Open") {
-                        open(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")))
-                    }
-                }
-                if (s.xiaomi) {
-                    Divider()
-                    SetupRow(
-                        "Xiaomi / Redmi / POCO pop-ups",
-                        "Turn on: Display pop-up windows while running in background, Show on lock screen, and Autostart",
-                        null, "Open",
-                    ) {
-                        val miui = Intent("miui.intent.action.APP_PERM_EDITOR")
-                            .setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity")
-                            .putExtra("extra_pkgname", packageName)
-                        try {
-                            startActivity(miui)
-                        } catch (e: Exception) {
-                            open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-                        }
-                    }
-                }
-            }
-
-            }
             // ---- Permissions ----
             Section("What K is allowed to do", Icons.Filled.CheckCircle, "${s.allowed.count { it.value }} of ${s.allowed.size} allowed", collapsible = true, startOpen = false) {
                 Capability.entries.forEachIndexed { i, cap ->
@@ -821,15 +755,37 @@ class MainActivity : ComponentActivity() {
                 ).forEach { Text("•  $it", modifier = Modifier.padding(vertical = 5.dp)) }
             }
             if (p == Page.SETUP) {
+                val missing = s.requiredMissing
                 Spacer(Modifier.height(24.dp))
+                if (missing.isNotEmpty()) {
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel1)
+                            .border(1.dp, Orange.copy(alpha = 0.35f), RoundedCornerShape(18.dp)).padding(14.dp)
+                    ) {
+                        Text("Before you finish, Sir", color = Orange, fontWeight = FontWeight.Bold)
+                        Text("K needs these to work. Setup will open again until they're done.", color = Muted, fontSize = 12.sp)
+                        missing.forEach { m ->
+                            Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(Orange))
+                                Spacer(Modifier.width(8.dp))
+                                Text(m, color = White, fontSize = 14.sp)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
                 Button(
                     onClick = { prefs.onboarded = true; page = Page.HOME },
+                    enabled = missing.isEmpty(),
                     modifier = Modifier.fillMaxWidth().height(56.dp),
                     shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = White),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Orange, contentColor = White,
+                        disabledContainerColor = Panel2, disabledContentColor = Muted,
+                    ),
                 ) { Text("Finish setup", fontWeight = FontWeight.Bold, fontSize = 17.sp) }
                 Text(
-                    "You can change all of this later from ⚙ Settings on the Home screen.",
+                    "You can change all of this later from Settings in the menu.",
                     color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
@@ -1069,43 +1025,54 @@ class MainActivity : ComponentActivity() {
         var showVoiceKey by remember { mutableStateOf(false) }
         var grokNote by remember { mutableStateOf("") }
         val useGrok = s.grokVoice.isNotBlank()
+        val grok = GROK_VOICES.firstOrNull { it.first == s.grokVoice }
+        val style = VoiceStyle.of(s.voiceStyle)
+        val currentId = if (useGrok) s.grokVoice else style.id
+        val currentName = grok?.second ?: style.title
+        val currentTone = grok?.third ?: style.blurb
 
-        Text("Character", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, bottom = 6.dp))
-        VoiceStyle.entries.chunked(2).forEach { row ->
-            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { st ->
-                    val sel = st.id == s.voiceStyle
-                    Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                            .background(if (sel) Orange.copy(alpha = 0.16f) else Panel2.copy(alpha = 0.55f))
-                            .border(1.dp, if (sel) Orange else Color.Transparent, RoundedCornerShape(16.dp))
-                            .clickable {
-                                prefs.voiceStyle = st.id
-                                speaker.applyStyle()
-                                speaker.say(stylePreview(st))
-                                tick++
-                            }
-                            .padding(12.dp)
-                    ) {
-                        Text(st.title, color = if (sel) Orange else White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                        Text(st.blurb, color = Muted, fontSize = 12.sp)
-                    }
-                }
+        fun hear() {
+            speaker.say("Good evening, Sir. I'm $currentName. All systems are online.") {
+                grokNote = if (prefs.grokVoice.isNotBlank()) speaker.lastGrokError else ""
             }
         }
 
-        Text("Voice", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, bottom = 6.dp))
-        // Phone voice  |  Grok voices
+        // ---- Current character ----
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel2.copy(alpha = 0.55f)).padding(4.dp)
+            Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(20.dp))
+                .background(Brush.horizontalGradient(listOf(Orange.copy(alpha = 0.18f), Panel2.copy(alpha = 0.4f))))
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            listOf(false to "Phone · offline", true to "Grok · online").forEach { (grok, label) ->
-                val sel = grok == useGrok
+            AnimatedContent(
+                targetState = currentId,
+                transitionSpec = { (scaleIn(tween(300), initialScale = 0.7f) + fadeIn(tween(300))) togetherWith fadeOut(tween(150)) },
+                label = "face",
+            ) { id -> CharacterFace(id, size = 76.dp, talking = speaker.speaking) }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(currentName, color = White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(currentTone, color = Muted, fontSize = 13.sp)
+                Text(if (useGrok) "Grok voice · online" else "Phone voice · offline", color = Orange, fontSize = 12.sp)
+            }
+            Box(
+                Modifier.size(46.dp).clip(CircleShape).background(Orange).clickable { hear() },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.PlayArrow, "Hear K", tint = White) }
+        }
+
+        // ---- Phone | Grok ----
+        Row(
+            Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(14.dp))
+                .background(Panel2.copy(alpha = 0.55f)).padding(4.dp)
+        ) {
+            listOf(false to "Phone · offline", true to "Grok · online").forEach { (g, label) ->
+                val sel = g == useGrok
+                val bg by animateColorAsState(if (sel) Panel1 else Color.Transparent, tween(250), label = "seg")
                 Box(
-                    Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(11.dp))
-                        .background(if (sel) Panel1 else Color.Transparent)
+                    Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(11.dp)).background(bg)
                         .clickable {
-                            prefs.grokVoice = if (grok) (s.grokVoice.ifBlank { "rex" }) else ""
+                            prefs.grokVoice = if (g) (s.grokVoice.ifBlank { "leo" }) else ""
                             tick++
                         },
                     contentAlignment = Alignment.Center,
@@ -1113,20 +1080,66 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // ---- Characters ----
+        Text("Characters", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
+        val cards: List<Triple<String, String, String>> =
+            if (useGrok) GROK_VOICES else VoiceStyle.entries.map { Triple(it.id, it.title, it.blurb) }
+        cards.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { (id, name, tone) ->
+                    val sel = id == currentId
+                    val border by animateColorAsState(if (sel) Orange else Color.Transparent, tween(250), label = "border")
+                    Row(
+                        Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
+                            .background(if (sel) Orange.copy(alpha = 0.12f) else Panel2.copy(alpha = 0.55f))
+                            .border(1.5.dp, border, RoundedCornerShape(18.dp))
+                            .clickable {
+                                if (useGrok) {
+                                    prefs.grokVoice = id
+                                } else {
+                                    prefs.voiceStyle = id
+                                    speaker.applyStyle()
+                                }
+                                tick++
+                                if (!useGrok || s.hasXaiVoiceKey) {
+                                    speaker.say(if (useGrok) "Hello Sir, I'm $name. At your service." else stylePreview(VoiceStyle.of(id))) {
+                                        grokNote = if (useGrok) speaker.lastGrokError else ""
+                                    }
+                                }
+                            }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CharacterFace(id, size = 46.dp, talking = sel && speaker.speaking)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(name, color = if (sel) Orange else White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text(tone, color = Muted, fontSize = 11.sp, maxLines = 2)
+                        }
+                    }
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+
         if (!useGrok) {
+            // Which installed phone voice the character speaks with
             val idx = s.voices.indexOf(s.currentVoice)
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(14.dp)).background(Panel2.copy(alpha = 0.55f)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 IconButton(onClick = { pickVoice(s.voices, idx - 1) }, enabled = s.voices.isNotEmpty()) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous voice", tint = White)
                 }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        if (s.currentVoice.isBlank()) "Default voice" else voiceLabel(s.currentVoice),
-                        fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                        if (s.currentVoice.isBlank()) "Default phone voice" else voiceLabel(s.currentVoice),
+                        fontWeight = FontWeight.SemiBold, fontSize = 13.sp, textAlign = TextAlign.Center,
                     )
                     Text(
-                        if (s.voices.isEmpty()) "Loading voices…" else "${idx + 1} of ${s.voices.size}",
-                        style = MaterialTheme.typography.bodySmall, color = Muted,
+                        if (s.voices.isEmpty()) "Loading voices…" else "Phone voice ${idx + 1} of ${s.voices.size}",
+                        fontSize = 11.sp, color = Muted,
                     )
                 }
                 IconButton(onClick = { pickVoice(s.voices, idx + 1) }, enabled = s.voices.isNotEmpty()) {
@@ -1137,30 +1150,13 @@ class MainActivity : ComponentActivity() {
                 Text("Auto-pick (Jarvis-like)")
             }
         } else {
-            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                GROK_VOICES.forEach { (id, name) ->
-                    val sel = id == s.grokVoice
-                    Box(
-                        Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(50))
-                            .background(if (sel) Orange else Panel2)
-                            .clickable {
-                                prefs.grokVoice = id
-                                tick++
-                                if (s.hasXaiVoiceKey) speaker.say("Hello Sir, I'm $name. At your service.") {
-                                    grokNote = speaker.lastGrokError
-                                }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) { Text(name, color = White, fontSize = 13.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal) }
-                }
-            }
             Text(
                 when {
                     s.aiKeyIsXai -> "Uses your Grok (xAI) AI key. Needs internet; K uses the phone voice when offline."
                     s.hasXaiVoiceKey -> "Uses your xAI voice key. Needs internet; K uses the phone voice when offline."
                     else -> "Grok voices need an xAI key (xai-…). Your AI brain key isn't from xAI, so add one for voices."
                 },
-                color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp),
+                color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp),
             )
             if (!s.aiKeyIsXai) {
                 TextButton(onClick = { showVoiceKey = true }) {
@@ -1168,23 +1164,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (grokNote.isNotBlank()) {
-                Text("Fell back to phone voice: $grokNote", color = Orange, fontSize = 12.sp)
+                Text("Fell back to phone voice: $grokNote", color = Orange, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp))
             }
-        }
-
-        Button(
-            onClick = {
-                speaker.say("Good evening, Sir. All systems are online, and I'm at your service.") {
-                    grokNote = if (prefs.grokVoice.isNotBlank()) speaker.lastGrokError else ""
-                }
-            },
-            modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp).height(46.dp),
-            shape = RoundedCornerShape(50),
-            colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = White),
-        ) {
-            Icon(Icons.Filled.PlayArrow, null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Hear K", fontWeight = FontWeight.SemiBold)
         }
 
         if (showVoiceKey) {

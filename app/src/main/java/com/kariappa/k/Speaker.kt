@@ -17,6 +17,9 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -56,6 +59,10 @@ class Speaker private constructor(context: Context) : TextToSpeech.OnInitListene
     @Volatile var lastGrokError: String = ""
         private set
 
+    /** True while K is talking (drives the character face's mouth). */
+    var speaking by mutableStateOf(false)
+        private set
+
     /** Voice-name prefixes that sound most like Jarvis on Google's TTS engine, best first. */
     private val jarvisLike = listOf(
         "en-gb-x-rjs", "en-gb-x-gbd", "en-gb-x-gbb",
@@ -72,7 +79,7 @@ class Speaker private constructor(context: Context) : TextToSpeech.OnInitListene
         }
         applyVoice(prefs.voiceName)
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {}
+            override fun onStart(utteranceId: String?) { main.post { speaking = true } }
             override fun onDone(utteranceId: String?) = fire(utteranceId)
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) = fire(utteranceId)
@@ -123,6 +130,7 @@ class Speaker private constructor(context: Context) : TextToSpeech.OnInitListene
     fun currentVoiceName(): String = runCatching { tts.voice?.name }.getOrNull().orEmpty()
 
     private fun fire(id: String?) {
+        main.post { speaking = false }
         val cb = id?.let { callbacks.remove(it) } ?: return
         main.post { cb() }
     }
@@ -167,7 +175,7 @@ class Speaker private constructor(context: Context) : TextToSpeech.OnInitListene
         val my = gen.incrementAndGet()
         releasePlayer()
         if (ready) tts.stop()
-        val speed = VoiceStyle.of(prefs.voiceStyle).grokSpeed
+        val speed = 1.0f
         Thread {
             val file = try {
                 grokAudio(text, voice, key, speed).also { lastGrokError = "" }
@@ -204,6 +212,7 @@ class Speaker private constructor(context: Context) : TextToSpeech.OnInitListene
             }
             mp.prepare()
             mp.start()
+            speaking = true
         } catch (e: Exception) {
             releasePlayer()
             lastGrokError = "Couldn't play the voice: ${e.message}"
@@ -212,6 +221,7 @@ class Speaker private constructor(context: Context) : TextToSpeech.OnInitListene
     }
 
     private fun releasePlayer() {
+        if (player != null) main.post { speaking = false }
         player?.let { runCatching { it.stop() }; runCatching { it.release() } }
         player = null
     }
@@ -290,11 +300,11 @@ enum class VoiceStyle(val id: String, val title: String, val blurb: String, val 
     }
 }
 
-/** Grok's character voices (need an xAI key and internet). */
+/** Grok's character voices (need an xAI key and internet). id, name, tone. */
 val GROK_VOICES = listOf(
-    "rex" to "Rex",
-    "leo" to "Leo",
-    "sal" to "Sal",
-    "ara" to "Ara",
-    "eve" to "Eve",
+    Triple("leo", "Leo", "British · authoritative"),
+    Triple("rex", "Rex", "Confident and clear"),
+    Triple("sal", "Sal", "Smooth and balanced"),
+    Triple("ara", "Ara", "Warm and friendly"),
+    Triple("eve", "Eve", "Energetic and upbeat"),
 )
