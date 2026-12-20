@@ -122,9 +122,8 @@ class Speaker private constructor(context: Context) : TextToSpeech.OnInitListene
 
     /** Pitch and pace for K's character (Jarvis, Friday, Butler, Natural). */
     fun applyStyle() {
-        val st = VoiceStyle.of(prefs.voiceStyle)
-        tts.setPitch(st.pitch)
-        tts.setSpeechRate(st.rate)
+        tts.setPitch(0.9f)       // a little deeper
+        tts.setSpeechRate(1.0f)
     }
 
     fun currentVoiceName(): String = runCatching { tts.voice?.name }.getOrNull().orEmpty()
@@ -136,12 +135,6 @@ class Speaker private constructor(context: Context) : TextToSpeech.OnInitListene
     }
 
     fun say(text: String, then: (() -> Unit)? = null) {
-        val grok = prefs.grokVoice
-        val key = prefs.xaiVoiceKey
-        if (text.isNotBlank() && grok.isNotBlank() && key.isNotBlank()) {
-            sayGrok(text, grok, key, then)
-            return
-        }
         sayPhone(text, then)
     }
 
