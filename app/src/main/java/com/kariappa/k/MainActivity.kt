@@ -14,7 +14,30 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
+import androidx.compose.ui.draw.scale
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -115,16 +138,41 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             KTheme {
-                Crossfade(targetState = ready, label = "loader") { isReady ->
+                AnimatedContent(
+                    targetState = ready,
+                    transitionSpec = {
+                        (fadeIn(tween(450)) + scaleIn(tween(450, easing = FastOutSlowInEasing), initialScale = 0.92f)) togetherWith
+                            fadeOut(tween(300))
+                    },
+                    label = "loader",
+                ) { isReady ->
                     if (!isReady) {
                         BootScreen { ready = true }
                     } else {
                         BackHandler(enabled = page == Page.SETTINGS) { page = Page.HOME }
-                        Crossfade(targetState = page, label = "page") { p ->
-                            when (p) {
-                                Page.HOME -> HomeMain()
-                                Page.SETUP, Page.SETTINGS -> FullPage(p)
+                        Column(Modifier.fillMaxSize().background(Black)) {
+                            AnimatedContent(
+                                targetState = page,
+                                transitionSpec = {
+                                    // Moving "right" (Home → Settings) slides in from the right; back slides from the left.
+                                    val forward = targetState.ordinal > initialState.ordinal
+                                    val dur = 420
+                                    (slideInHorizontally(tween(dur, easing = FastOutSlowInEasing)) { w -> if (forward) w / 3 else -w / 3 } +
+                                        fadeIn(tween(dur)) +
+                                        scaleIn(tween(dur, easing = FastOutSlowInEasing), initialScale = 0.96f)) togetherWith
+                                        (slideOutHorizontally(tween(dur, easing = FastOutSlowInEasing)) { w -> if (forward) -w / 3 else w / 3 } +
+                                            fadeOut(tween(dur / 2)) +
+                                            scaleOut(tween(dur), targetScale = 0.96f))
+                                },
+                                modifier = Modifier.weight(1f),
+                                label = "page",
+                            ) { p ->
+                                when (p) {
+                                    Page.HOME -> HomeMain()
+                                    Page.SETUP, Page.SETTINGS -> FullPage(p)
+                                }
                             }
+                            if (page != Page.SETUP) BottomMenu()
                         }
                     }
                 }
@@ -232,14 +280,12 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun HomeMain() {
         val s = remember(tick) { readState() }
-        Box(Modifier.fillMaxSize().background(Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
-            IconButton(
-                onClick = { page = Page.SETTINGS },
-                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(48.dp),
-            ) { Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = White, modifier = Modifier.size(28.dp)) }
-
+        Box(
+            Modifier.fillMaxSize().background(Black)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+        ) {
             Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 56.dp),
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
@@ -252,7 +298,7 @@ class MainActivity : ComponentActivity() {
                     textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    if (s.wake) "K is listening for you" else "Turn on “Hey K” in settings to start",
+                    if (s.wake) "K is listening for you" else "Turn on “Hey K” in Settings to start",
                     color = Muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 )
                 Spacer(Modifier.height(24.dp))
@@ -299,6 +345,58 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // ---------------- Bottom menu ----------------
+
+    @Composable
+    private fun BottomMenu() {
+        val items = listOf(
+            Triple(Page.HOME, "Home", Icons.Filled.Home),
+            Triple(Page.SETTINGS, "Settings", Icons.Filled.Settings),
+        )
+        Box(
+            Modifier.fillMaxWidth().background(Black)
+                .navigationBarsPadding()
+                .padding(horizontal = 28.dp, vertical = 10.dp)
+        ) {
+            BoxWithConstraints(
+                Modifier.fillMaxWidth().height(66.dp)
+                    .clip(RoundedCornerShape(33.dp))
+                    .background(Panel1)
+                    .border(1.dp, Orange.copy(alpha = 0.25f), RoundedCornerShape(33.dp))
+            ) {
+                val itemW = maxWidth / items.size
+                val idx = items.indexOfFirst { it.first == page }.coerceAtLeast(0)
+                // Glowing pill that glides to the selected item
+                val pillX by animateDpAsState(itemW * idx, spring(dampingRatio = 0.72f, stiffness = 380f), label = "pill")
+                Box(
+                    Modifier.offset(x = pillX).width(itemW).fillMaxHeight().padding(6.dp)
+                        .clip(RoundedCornerShape(27.dp))
+                        .background(Orange.copy(alpha = 0.16f))
+                        .border(1.dp, Orange.copy(alpha = 0.55f), RoundedCornerShape(27.dp))
+                )
+                Row(Modifier.fillMaxSize()) {
+                    items.forEach { (target, label, icon) ->
+                        val selected = target == page
+                        val tint by animateColorAsState(if (selected) Orange else Muted, tween(300), label = "tint")
+                        val grow by animateFloatAsState(if (selected) 1.15f else 1f, spring(dampingRatio = 0.5f, stiffness = 400f), label = "grow")
+                        Column(
+                            Modifier.weight(1f).fillMaxHeight()
+                                .clickable(remember { MutableInteractionSource() }, indication = null) { page = target },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(24.dp).scale(grow))
+                            Text(
+                                label, color = tint, fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // ---------------- First-time setup page & Settings page ----------------
 
     @Composable
@@ -336,17 +434,19 @@ class MainActivity : ComponentActivity() {
                 .fillMaxSize()
                 .background(Black)
                 .verticalScroll(rememberScrollState())
-                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .windowInsetsPadding(
+                    if (p == Page.SETUP) WindowInsets.safeDrawing
+                    else WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                )
                 .padding(horizontal = 20.dp, vertical = 16.dp)
         ) {
             if (p == Page.SETTINGS) {
                 // ---- Top bar (no big logo in settings) ----
-                Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { page = Page.HOME }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = White)
-                    }
-                    Text("Settings", color = White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                }
+                Text(
+                    "Settings", color = White, fontSize = 28.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                )
+                Text("Everything from setup. Change anything here.", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 14.dp))
             } else {
                 // ---- Hero (first-time setup page) ----
                 Box(Modifier.fillMaxWidth().aspectRatio(1.3f), contentAlignment = Alignment.Center) {
