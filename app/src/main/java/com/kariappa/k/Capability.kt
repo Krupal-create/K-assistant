@@ -147,4 +147,23 @@ class KPrefs(context: Context) {
     var voiceName: String
         get() = sp.getString("tts_voice", "") ?: ""
         set(v) = sp.edit().putString("tts_voice", v).apply()
+
+    /** K's speaking character on the phone voice: jarvis, friday, butler, natural. */
+    var voiceStyle: String
+        get() = sp.getString("voice_style", "jarvis") ?: "jarvis"
+        set(v) = sp.edit().putString("voice_style", v).apply()
+
+    /** Grok character voice (ara, eve, leo, rex, sal). Empty = use the phone's voice. */
+    var grokVoice: String
+        get() = sp.getString("grok_voice", "") ?: ""
+        set(v) = sp.edit().putString("grok_voice", v).apply()
+
+    /** Optional xAI key used only for Grok voices, when the AI brain uses another provider. */
+    var voiceKey: String
+        get() = sp.getString("voice_key", "") ?: ""
+        set(v) = sp.edit().putString("voice_key", v).apply()
+
+    /** The xAI key K can use for Grok voices: the AI brain key if it's xAI, else the voice key. */
+    val xaiVoiceKey: String
+        get() = groqKey.trim().takeIf { it.startsWith("xai-") } ?: voiceKey.trim()
 }

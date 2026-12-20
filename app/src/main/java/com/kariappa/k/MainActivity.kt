@@ -38,6 +38,25 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.ui.draw.scale
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.animation.animateContentSize
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -243,9 +262,17 @@ class MainActivity : ComponentActivity() {
         val unlockOn: Boolean,
         val voices: List<String>,
         val currentVoice: String,
+        val voiceStyle: String,
+        val grokVoice: String,
+        val hasXaiVoiceKey: Boolean,
+        val aiKeyIsXai: Boolean,
         val allowed: Map<Capability, Boolean>,
         val confirm: Map<Capability, Boolean>,
-    )
+    ) {
+        private val setupChecks get() = listOf(mic && notifications, modelReady, overlay, accessibility, battery, fullScreen)
+        val setupDone get() = setupChecks.count { it }
+        val setupTotal get() = setupChecks.size
+    }
 
     private fun readState() = UiState(
         mic = granted(Manifest.permission.RECORD_AUDIO),
@@ -271,6 +298,10 @@ class MainActivity : ComponentActivity() {
         unlockOn = prefs.unlockEnabled,
         voices = speaker.englishVoices().map { it.name },
         currentVoice = speaker.currentVoiceName(),
+        voiceStyle = prefs.voiceStyle,
+        grokVoice = prefs.grokVoice,
+        hasXaiVoiceKey = prefs.xaiVoiceKey.isNotBlank(),
+        aiKeyIsXai = prefs.groqKey.trim().startsWith("xai-"),
         allowed = Capability.entries.associateWith { prefs.isAllowed(it) },
         confirm = Capability.entries.filter { it.sensitive }.associateWith { prefs.mustConfirm(it) },
     )
@@ -353,44 +384,28 @@ class MainActivity : ComponentActivity() {
             Triple(Page.HOME, "Home", Icons.Filled.Home),
             Triple(Page.SETTINGS, "Settings", Icons.Filled.Settings),
         )
-        Box(
-            Modifier.fillMaxWidth().background(Black)
-                .navigationBarsPadding()
-                .padding(horizontal = 28.dp, vertical = 10.dp)
-        ) {
-            BoxWithConstraints(
-                Modifier.fillMaxWidth().height(66.dp)
-                    .clip(RoundedCornerShape(33.dp))
-                    .background(Panel1)
-                    .border(1.dp, Orange.copy(alpha = 0.25f), RoundedCornerShape(33.dp))
+        Column(Modifier.fillMaxWidth().background(Panel1)) {
+            HorizontalDivider(color = Panel2, thickness = 0.5.dp)
+            Row(
+                Modifier.fillMaxWidth().navigationBarsPadding().height(64.dp).padding(horizontal = 40.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                val itemW = maxWidth / items.size
-                val idx = items.indexOfFirst { it.first == page }.coerceAtLeast(0)
-                // Glowing pill that glides to the selected item
-                val pillX by animateDpAsState(itemW * idx, spring(dampingRatio = 0.72f, stiffness = 380f), label = "pill")
-                Box(
-                    Modifier.offset(x = pillX).width(itemW).fillMaxHeight().padding(6.dp)
-                        .clip(RoundedCornerShape(27.dp))
-                        .background(Orange.copy(alpha = 0.16f))
-                        .border(1.dp, Orange.copy(alpha = 0.55f), RoundedCornerShape(27.dp))
-                )
-                Row(Modifier.fillMaxSize()) {
-                    items.forEach { (target, label, icon) ->
-                        val selected = target == page
-                        val tint by animateColorAsState(if (selected) Orange else Muted, tween(300), label = "tint")
-                        val grow by animateFloatAsState(if (selected) 1.15f else 1f, spring(dampingRatio = 0.5f, stiffness = 400f), label = "grow")
-                        Column(
-                            Modifier.weight(1f).fillMaxHeight()
-                                .clickable(remember { MutableInteractionSource() }, indication = null) { page = target },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(24.dp).scale(grow))
-                            Text(
-                                label, color = tint, fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            )
-                        }
+                items.forEach { (target, label, icon) ->
+                    val selected = target == page
+                    val tint by animateColorAsState(if (selected) Orange else Muted, tween(300), label = "tint")
+                    val grow by animateFloatAsState(if (selected) 1.12f else 1f, spring(dampingRatio = 0.5f, stiffness = 400f), label = "grow")
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight()
+                            .clickable(remember { MutableInteractionSource() }, indication = null) { page = target },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(26.dp).scale(grow))
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            label, color = tint, fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        )
                     }
                 }
             }
@@ -410,6 +425,7 @@ class MainActivity : ComponentActivity() {
         var showKeyDialog by remember { mutableStateOf(false) }
         var showModelDialog by remember { mutableStateOf(false) }
         var showPinDialog by remember { mutableStateOf(false) }
+        var showRemoveDialog by remember { mutableStateOf(false) }
         var testing by remember { mutableStateOf(false) }
 
         fun testAi() {
@@ -447,6 +463,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
                 )
                 Text("Everything from setup. Change anything here.", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 14.dp))
+                StatusCard(s)
             } else {
                 // ---- Hero (first-time setup page) ----
                 Box(Modifier.fillMaxWidth().aspectRatio(1.3f), contentAlignment = Alignment.Center) {
@@ -470,29 +487,19 @@ class MainActivity : ComponentActivity() {
                 ) { Text("Talk to K", fontWeight = FontWeight.Bold, fontSize = 17.sp) }
                 Spacer(Modifier.height(10.dp))
             }
-            OutlinedButton(
-                onClick = { startActivity(Intent(this@MainActivity, WakeTestActivity::class.java)) },
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                shape = RoundedCornerShape(50),
-            ) { Text("Test “Hey K”", color = White, fontWeight = FontWeight.SemiBold) }
+            if (p == Page.SETUP) {
+                OutlinedButton(
+                    onClick = { startActivity(Intent(this@MainActivity, WakeTestActivity::class.java)) },
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(50),
+                ) { Text("Test “Hey K”", color = White, fontWeight = FontWeight.SemiBold) }
+            }
             ProblemCards()
 
-            // ---- AI brain ----
-            Section("AI brain") {
-                AiKeyCard(
-                    s = s, testing = testing,
-                    onEdit = { showKeyDialog = true },
-                    onTest = { testAi() },
-                    onRemove = {
-                        prefs.groqKey = ""; prefs.aiStatus = ""; prefs.aiOk = false; prefs.aiResolvedModel = ""
-                        tick++
-                    },
-                    onModel = { showModelDialog = true },
-                )
-            }
-
+            if (p == Page.SETUP) {
+            GroupLabel("Get ready")
             // ---- Setup ----
-            Section("Set up") {
+            Section("Phone permissions", Icons.Filled.Build, "${s.setupDone} of ${s.setupTotal} ready", collapsible = p == Page.SETTINGS, startOpen = s.setupDone < s.setupTotal) {
                 SetupRow("Microphone & notifications", "So K can hear you and show its listener", s.mic && s.notifications, "Allow") {
                     val perms = buildList {
                         add(Manifest.permission.RECORD_AUDIO)
@@ -564,8 +571,21 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            }
+            GroupLabel("Assistant")
+            // ---- AI brain ----
+            Section("AI brain", Icons.Filled.Star, "Answers, emails and actions inside apps") {
+                AiKeyCard(
+                    s = s, testing = testing,
+                    onEdit = { showKeyDialog = true },
+                    onTest = { testAi() },
+                    onRemove = { showRemoveDialog = true },
+                    onModel = { showModelDialog = true },
+                )
+            }
+
             // ---- Hey K ----
-            Section("Hey K") {
+            Section("Hey K", Icons.Filled.Notifications, if (s.wake) "Listening for your wake word" else "Off") {
                 ToggleRow(
                     title = "Listen for “Hey K” / “Hi K”",
                     subtitle = when {
@@ -605,8 +625,14 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
+            GroupLabel("Voice")
+            // ---- K's voice ----
+            Section("K's voice", Icons.Filled.Person, "${VoiceStyle.of(s.voiceStyle).title} · " + (GROK_VOICES.firstOrNull { it.first == s.grokVoice }?.second?.let { "$it (Grok)" } ?: "phone voice")) {
+                VoiceCharacter(s)
+            }
+
             // ---- Voice ID ----
-            Section("Voice ID") {
+            Section("Voice ID", Icons.Filled.Face, if (s.trained && s.voiceLock) "Only your voice" else if (s.trained) "Trained, not enforced" else "Not trained") {
                 SetupRow(
                     "Train my voice",
                     if (s.trained) String.format(java.util.Locale.ENGLISH, "Trained · consistency %.2f", s.consistency)
@@ -619,8 +645,12 @@ class MainActivity : ComponentActivity() {
                             startActivity(Intent(this@MainActivity, VoiceEnrollActivity::class.java).putExtra(VoiceEnrollActivity.EXTRA_TEST, true))
                         },
                         shape = RoundedCornerShape(50),
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    ) { Text("Test my voice", color = White) }
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, null, tint = White, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Test my voice", color = White)
+                    }
                 }
                 Divider()
                 ToggleRow(
@@ -654,35 +684,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // ---- K's voice ----
-            Section("K's voice") {
-                val idx = s.voices.indexOf(s.currentVoice)
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { pickVoice(s.voices, idx - 1) }, enabled = s.voices.isNotEmpty()) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous voice", tint = White)
-                    }
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            if (s.currentVoice.isBlank()) "Default voice" else voiceLabel(s.currentVoice),
-                            fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
-                        )
-                        Text(
-                            if (s.voices.isEmpty()) "Loading voices…" else "${idx + 1} of ${s.voices.size}",
-                            style = MaterialTheme.typography.bodySmall, color = Muted,
-                        )
-                    }
-                    IconButton(onClick = { pickVoice(s.voices, idx + 1) }, enabled = s.voices.isNotEmpty()) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next voice", tint = White)
-                    }
-                }
-                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = { prefs.voiceName = ""; speaker.applyVoice(""); tick++ }) { Text("Auto (Jarvis-like)") }
-                    FilledTonalButton(onClick = { speaker.say("Good evening, Sir. All systems are online.") }) { Text("Test voice") }
-                }
-            }
-
+            GroupLabel("Privacy & access")
             // ---- Security ----
-            Section("Security") {
+            Section("Security", Icons.Filled.Lock, if (s.unlockOn && s.pinSaved) "Voice unlock on" else "Voice unlock off") {
                 SetupRow(
                     "Phone PIN for voice unlock",
                     if (s.pinSaved) "Saved, encrypted on this phone" else "Numbers only. Stored encrypted, never leaves the phone",
@@ -706,8 +710,83 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
+            if (p == Page.SETTINGS) {
+            // ---- Setup ----
+            Section("Phone permissions", Icons.Filled.Build, "${s.setupDone} of ${s.setupTotal} ready", collapsible = p == Page.SETTINGS, startOpen = s.setupDone < s.setupTotal) {
+                SetupRow("Microphone & notifications", "So K can hear you and show its listener", s.mic && s.notifications, "Allow") {
+                    val perms = buildList {
+                        add(Manifest.permission.RECORD_AUDIO)
+                        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    permLauncher.launch(perms.toTypedArray())
+                }
+                Divider()
+                SetupRow(
+                    "Offline voice model",
+                    when {
+                        downloading -> "Downloading… $progress%"
+                        s.modelReady -> "“Hey K” works even without internet"
+                        else -> "Free, about 36 MB (use Wi-Fi). Needed for “Hey K”"
+                    },
+                    s.modelReady,
+                    if (downloading) null else "Download",
+                ) {
+                    scope.launch {
+                        downloading = true
+                        progress = 0
+                        try {
+                            VoskModels.download(applicationContext) { progress = it }
+                            toast("Voice model ready")
+                        } catch (e: Exception) {
+                            toast("Download failed: ${e.message}")
+                        } finally {
+                            downloading = false
+                            tick++
+                        }
+                    }
+                }
+                Divider()
+                SetupRow("Display over other apps", "So K's panel can stay on screen over any app", s.overlay, "Open") {
+                    open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                }
+                Divider()
+                SetupRow(
+                    "Control apps (Accessibility)",
+                    "Lets K search, tap, type, lock and unlock. If it's greyed out: phone Settings → Apps → K → ⋮ → Allow restricted settings",
+                    s.accessibility, "Open",
+                ) { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                Divider()
+                SetupRow("No battery restrictions", "Stops Android from stopping K", s.battery, "Open") {
+                    open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                }
+                if (Build.VERSION.SDK_INT >= 34) {
+                    Divider()
+                    SetupRow("Show on lock screen", "Lets “Hey K” wake the screen while locked", s.fullScreen, "Open") {
+                        open(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")))
+                    }
+                }
+                if (s.xiaomi) {
+                    Divider()
+                    SetupRow(
+                        "Xiaomi / Redmi / POCO pop-ups",
+                        "Turn on: Display pop-up windows while running in background, Show on lock screen, and Autostart",
+                        null, "Open",
+                    ) {
+                        val miui = Intent("miui.intent.action.APP_PERM_EDITOR")
+                            .setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity")
+                            .putExtra("extra_pkgname", packageName)
+                        try {
+                            startActivity(miui)
+                        } catch (e: Exception) {
+                            open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                        }
+                    }
+                }
+            }
+
+            }
             // ---- Permissions ----
-            Section("What K is allowed to do") {
+            Section("What K is allowed to do", Icons.Filled.CheckCircle, "${s.allowed.count { it.value }} of ${s.allowed.size} allowed", collapsible = true, startOpen = false) {
                 Capability.entries.forEachIndexed { i, cap ->
                     if (i > 0) Divider()
                     val on = s.allowed[cap] == true
@@ -726,8 +805,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            GroupLabel("Help")
             // ---- Examples ----
-            Section("Try saying") {
+            Section("Try saying", Icons.Filled.Info, "Examples to get started", collapsible = true, startOpen = p == Page.SETUP) {
                 listOf(
                     "Hey K… call Amma",
                     "Message Ravi saying I'll be late",
@@ -781,6 +861,26 @@ class MainActivity : ComponentActivity() {
                     tick++
                     testAi()
                 },
+            )
+        }
+        if (showRemoveDialog) {
+            AlertDialog(
+                onDismissRequest = { showRemoveDialog = false },
+                containerColor = Panel1,
+                icon = { Icon(Icons.Filled.Delete, null, tint = Orange) },
+                title = { Text("Remove API key?") },
+                text = { Text("K won't be able to answer questions or work inside apps until you add a key again.", color = Muted) },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            prefs.groqKey = ""; prefs.aiStatus = ""; prefs.aiOk = false; prefs.aiResolvedModel = ""
+                            showRemoveDialog = false
+                            tick++
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = White),
+                    ) { Text("Remove") }
+                },
+                dismissButton = { TextButton(onClick = { showRemoveDialog = false }) { Text("Cancel") } },
             )
         }
         if (showPinDialog) {
@@ -838,52 +938,288 @@ class MainActivity : ComponentActivity() {
             return
         }
         val provider = GroqBrain.provider(s.key).name
-        val masked = s.key.take(4) + "••••••••" + s.key.takeLast(4)
-        Column(Modifier.padding(vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.clip(RoundedCornerShape(50)).background(Orange.copy(alpha = 0.18f))
-                        .border(1.dp, Orange.copy(alpha = 0.5f), RoundedCornerShape(50))
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                ) { Text(provider, color = Orange, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
-                Spacer(Modifier.width(10.dp))
-                Text(masked, color = White, fontSize = 15.sp, modifier = Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (testing) {
-                    CircularProgressIndicator(Modifier.size(16.dp), color = Orange, strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Testing…", color = Muted, fontSize = 13.sp)
-                } else {
-                    Box(
-                        Modifier.size(10.dp).clip(CircleShape)
-                            .background(if (s.aiOk) Orange else if (s.aiStatus.isBlank()) Muted else Panel2)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        s.aiStatus.ifBlank { "Not tested yet" },
-                        color = if (s.aiOk) White else if (s.aiStatus.isBlank()) Muted else Orange,
-                        fontSize = 13.sp,
-                    )
+        val masked = s.key.take(4) + " •••• •••• " + s.key.takeLast(4)
+        val modelText = if (s.modelChoice == "auto") "Auto" + (if (s.resolvedModel.isNotBlank()) " · ${s.resolvedModel}" else "") else s.modelChoice
+        Column(Modifier.padding(top = 6.dp, bottom = 4.dp)) {
+            // Key
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Panel2.copy(alpha = 0.55f))
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(provider, color = Orange, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                    if (testing) {
+                        CircularProgressIndicator(Modifier.size(14.dp), color = Orange, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Testing…", color = Muted, fontSize = 12.sp)
+                    } else {
+                        Box(
+                            Modifier.size(8.dp).clip(CircleShape)
+                                .background(if (s.aiOk) Color(0xFF3DDC84) else if (s.aiStatus.isBlank()) Muted else Orange)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (s.aiOk) "Connected" else if (s.aiStatus.isBlank()) "Not tested" else "Problem",
+                            color = if (s.aiOk) White else Muted, fontSize = 12.sp,
+                        )
+                    }
+                }
+                Text(masked, color = White, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 4.dp))
+                if (!testing && !s.aiOk && s.aiStatus.isNotBlank()) {
+                    Text(s.aiStatus, color = Orange, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
                 }
             }
-            Text(
-                "Model: " + (if (s.modelChoice == "auto") "Auto" + (if (s.resolvedModel.isNotBlank()) " (${s.resolvedModel})" else "") else s.modelChoice),
-                color = Muted, fontSize = 13.sp,
-                modifier = Modifier.padding(top = 6.dp).clickable { onModel() },
-            )
-            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = onEdit) { Text("Edit") }
-                FilledTonalButton(onClick = onTest, enabled = !testing) { Text("Test") }
-                TextButton(onClick = onModel) { Text("Model") }
-                TextButton(onClick = onRemove) { Text("Remove", color = Muted) }
+            // Model
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(16.dp))
+                    .background(Panel2.copy(alpha = 0.55f)).clickable { onModel() }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Model", color = Muted, fontSize = 12.sp)
+                    Text(modelText, color = White, fontSize = 14.sp, maxLines = 1)
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Choose model", tint = Muted)
+            }
+            // Actions
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionPill("Edit", Icons.Filled.Edit, Modifier.weight(1f), onClick = onEdit)
+                ActionPill("Test", Icons.Filled.Refresh, Modifier.weight(1f), enabled = !testing, onClick = onTest)
+                ActionPill("Remove", Icons.Filled.Delete, Modifier.weight(1f), danger = true, onClick = onRemove)
             }
         }
     }
 
     @Composable
-    private fun KeyDialog(initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    private fun ActionPill(
+        label: String,
+        icon: ImageVector,
+        modifier: Modifier = Modifier,
+        enabled: Boolean = true,
+        danger: Boolean = false,
+        onClick: () -> Unit,
+    ) {
+        val fg = if (!enabled) Muted else if (danger) Color(0xFFFF6B5E) else White
+        Row(
+            modifier.height(44.dp).clip(RoundedCornerShape(14.dp))
+                .background(if (danger) Color(0x22FF6B5E) else Panel2)
+                .clickable(enabled = enabled) { onClick() },
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+
+    // ---------------- Settings: status card ----------------
+
+    @Composable
+    private fun StatusCard(s: UiState) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                .background(Brush.linearGradient(listOf(Orange.copy(alpha = 0.22f), Panel1)))
+                .border(1.dp, Orange.copy(alpha = 0.18f), RoundedCornerShape(24.dp))
+                .padding(16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Image(painterResource(R.drawable.ic_k_small), null, modifier = Modifier.size(40.dp))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(if (s.wake) "K is listening" else "K is resting", color = White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (s.wake) "Say “Hey K” anytime" else "Turn on Hey K below", color = Muted, fontSize = 13.sp)
+                }
+                Box(Modifier.size(10.dp).clip(CircleShape).background(if (s.wake) Color(0xFF3DDC84) else Muted))
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatChip("AI", if (s.key.isBlank()) "No key" else if (s.aiOk) "Ready" else "Check", s.aiOk, Modifier.weight(1f))
+                StatChip("Voice ID", if (s.trained && s.voiceLock) "On" else "Off", s.trained && s.voiceLock, Modifier.weight(1f))
+                StatChip("Setup", "${s.setupDone}/${s.setupTotal}", s.setupDone == s.setupTotal, Modifier.weight(1f))
+            }
+            OutlinedButton(
+                onClick = { startActivity(Intent(this@MainActivity, WakeTestActivity::class.java)) },
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(46.dp),
+                shape = RoundedCornerShape(50),
+            ) {
+                Icon(Icons.Filled.PlayArrow, null, tint = White, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Test “Hey K”", color = White, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+
+    @Composable
+    private fun StatChip(label: String, value: String, good: Boolean, modifier: Modifier) {
+        Column(
+            modifier.clip(RoundedCornerShape(14.dp)).background(Black.copy(alpha = 0.35f)).padding(vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(value, color = if (good) Orange else White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = Muted, fontSize = 11.sp)
+        }
+    }
+
+    // ---------------- K's voice: character + voice ----------------
+
+    @Composable
+    private fun ColumnScope.VoiceCharacter(s: UiState) {
+        var showVoiceKey by remember { mutableStateOf(false) }
+        var grokNote by remember { mutableStateOf("") }
+        val useGrok = s.grokVoice.isNotBlank()
+
+        Text("Character", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, bottom = 6.dp))
+        VoiceStyle.entries.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { st ->
+                    val sel = st.id == s.voiceStyle
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                            .background(if (sel) Orange.copy(alpha = 0.16f) else Panel2.copy(alpha = 0.55f))
+                            .border(1.dp, if (sel) Orange else Color.Transparent, RoundedCornerShape(16.dp))
+                            .clickable {
+                                prefs.voiceStyle = st.id
+                                speaker.applyStyle()
+                                speaker.say(stylePreview(st))
+                                tick++
+                            }
+                            .padding(12.dp)
+                    ) {
+                        Text(st.title, color = if (sel) Orange else White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text(st.blurb, color = Muted, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        Text("Voice", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, bottom = 6.dp))
+        // Phone voice  |  Grok voices
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel2.copy(alpha = 0.55f)).padding(4.dp)
+        ) {
+            listOf(false to "Phone · offline", true to "Grok · online").forEach { (grok, label) ->
+                val sel = grok == useGrok
+                Box(
+                    Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(11.dp))
+                        .background(if (sel) Panel1 else Color.Transparent)
+                        .clickable {
+                            prefs.grokVoice = if (grok) (s.grokVoice.ifBlank { "rex" }) else ""
+                            tick++
+                        },
+                    contentAlignment = Alignment.Center,
+                ) { Text(label, color = if (sel) Orange else Muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+            }
+        }
+
+        if (!useGrok) {
+            val idx = s.voices.indexOf(s.currentVoice)
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { pickVoice(s.voices, idx - 1) }, enabled = s.voices.isNotEmpty()) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous voice", tint = White)
+                }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        if (s.currentVoice.isBlank()) "Default voice" else voiceLabel(s.currentVoice),
+                        fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        if (s.voices.isEmpty()) "Loading voices…" else "${idx + 1} of ${s.voices.size}",
+                        style = MaterialTheme.typography.bodySmall, color = Muted,
+                    )
+                }
+                IconButton(onClick = { pickVoice(s.voices, idx + 1) }, enabled = s.voices.isNotEmpty()) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next voice", tint = White)
+                }
+            }
+            TextButton(onClick = { prefs.voiceName = ""; speaker.applyVoice(""); tick++ }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Text("Auto-pick (Jarvis-like)")
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                GROK_VOICES.forEach { (id, name) ->
+                    val sel = id == s.grokVoice
+                    Box(
+                        Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(50))
+                            .background(if (sel) Orange else Panel2)
+                            .clickable {
+                                prefs.grokVoice = id
+                                tick++
+                                if (s.hasXaiVoiceKey) speaker.say("Hello Sir, I'm $name. At your service.") {
+                                    grokNote = speaker.lastGrokError
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(name, color = White, fontSize = 13.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal) }
+                }
+            }
+            Text(
+                when {
+                    s.aiKeyIsXai -> "Uses your Grok (xAI) AI key. Needs internet; K uses the phone voice when offline."
+                    s.hasXaiVoiceKey -> "Uses your xAI voice key. Needs internet; K uses the phone voice when offline."
+                    else -> "Grok voices need an xAI key (xai-…). Your AI brain key isn't from xAI, so add one for voices."
+                },
+                color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp),
+            )
+            if (!s.aiKeyIsXai) {
+                TextButton(onClick = { showVoiceKey = true }) {
+                    Text(if (s.hasXaiVoiceKey) "Change xAI voice key" else "Add xAI voice key")
+                }
+            }
+            if (grokNote.isNotBlank()) {
+                Text("Fell back to phone voice: $grokNote", color = Orange, fontSize = 12.sp)
+            }
+        }
+
+        Button(
+            onClick = {
+                speaker.say("Good evening, Sir. All systems are online, and I'm at your service.") {
+                    grokNote = if (prefs.grokVoice.isNotBlank()) speaker.lastGrokError else ""
+                }
+            },
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp).height(46.dp),
+            shape = RoundedCornerShape(50),
+            colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = White),
+        ) {
+            Icon(Icons.Filled.PlayArrow, null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Hear K", fontWeight = FontWeight.SemiBold)
+        }
+
+        if (showVoiceKey) {
+            KeyDialog(
+                initial = prefs.voiceKey,
+                onDismiss = { showVoiceKey = false },
+                onSave = { k ->
+                    prefs.voiceKey = k.trim()
+                    showVoiceKey = false
+                    tick++
+                    speaker.say("Voice key saved, Sir.") { grokNote = speaker.lastGrokError }
+                },
+                title = "xAI voice key",
+                hint = "Paste an xAI key (xai-…) from console.x.ai. It's used only for K's Grok voice.",
+                saveLabel = "Save",
+            )
+        }
+    }
+
+    private fun stylePreview(st: VoiceStyle) = when (st) {
+        VoiceStyle.JARVIS -> "Jarvis mode, Sir. Calm and composed."
+        VoiceStyle.FRIDAY -> "Friday here, Sir! Quick and ready."
+        VoiceStyle.BUTLER -> "Very good, Sir. At your service."
+        VoiceStyle.NATURAL -> "This is my natural voice, Sir."
+    }
+
+    @Composable
+    private fun KeyDialog(
+        initial: String,
+        onDismiss: () -> Unit,
+        onSave: (String) -> Unit,
+        title: String = "AI API key",
+        hint: String = "Paste a key from Groq (gsk_…), xAI Grok (xai-…), OpenAI (sk-…), OpenRouter (sk-or-…) or Gemini (AIza…).",
+        saveLabel: String = "Save & test",
+    ) {
         var value by remember { mutableStateOf(initial) }
         var show by remember { mutableStateOf(false) }
         val clipboard = LocalClipboardManager.current
@@ -891,13 +1227,10 @@ class MainActivity : ComponentActivity() {
         AlertDialog(
             onDismissRequest = onDismiss,
             containerColor = Panel1,
-            title = { Text("AI API key") },
+            title = { Text(title) },
             text = {
                 Column {
-                    Text(
-                        "Paste a key from Groq (gsk_…), xAI Grok (xai-…), OpenAI (sk-…), OpenRouter (sk-or-…) or Gemini (AIza…).",
-                        color = Muted, fontSize = 13.sp,
-                    )
+                    Text(hint, color = Muted, fontSize = 13.sp)
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
                         value = value,
@@ -923,7 +1256,7 @@ class MainActivity : ComponentActivity() {
                     onClick = { onSave(value) },
                     enabled = value.trim().length > 10,
                     colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = White),
-                ) { Text("Save & test") }
+                ) { Text(saveLabel) }
             },
             dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
         )
@@ -1020,20 +1353,53 @@ class MainActivity : ComponentActivity() {
 // ---------- Small building blocks ----------
 
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+private fun GroupLabel(text: String) {
     Text(
-        title,
-        style = MaterialTheme.typography.titleSmall,
-        color = Orange,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(top = 26.dp, bottom = 8.dp, start = 4.dp),
+        text.uppercase(),
+        color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp,
+        modifier = Modifier.padding(top = 26.dp, bottom = 2.dp, start = 6.dp),
     )
+}
+
+@Composable
+private fun Section(
+    title: String,
+    icon: ImageVector,
+    subtitle: String? = null,
+    collapsible: Boolean = false,
+    startOpen: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var open by rememberSaveable(title) { mutableStateOf(!collapsible || startOpen) }
+    val arrow by animateFloatAsState(if (open) 180f else 0f, tween(250), label = "arrow")
     Card(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = Panel1),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp).animateContentSize(tween(280, easing = FastOutSlowInEasing)),
     ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), content = content)
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Row(
+                Modifier.fillMaxWidth().then(if (collapsible) Modifier.clickable { open = !open } else Modifier),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(Orange.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(icon, null, tint = Orange, modifier = Modifier.size(20.dp)) }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, color = White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    if (subtitle != null) Text(subtitle, color = Muted, fontSize = 12.sp)
+                }
+                if (collapsible) {
+                    Icon(Icons.Filled.KeyboardArrowDown, if (open) "Collapse" else "Expand", tint = Muted, modifier = Modifier.rotate(arrow))
+                }
+            }
+            if (open) {
+                Spacer(Modifier.height(6.dp))
+                content()
+            }
+        }
     }
 }
 
