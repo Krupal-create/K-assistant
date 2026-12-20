@@ -70,6 +70,11 @@ class KPrefs(context: Context) {
         get() = sp.getBoolean("ai_ok", false)
         set(v) = sp.edit().putBoolean("ai_ok", v).apply()
 
+    /** False until the first-time setup page has been seen. After that K opens on the Home screen. */
+    var onboarded: Boolean
+        get() = sp.getBoolean("onboarded", false)
+        set(v) = sp.edit().putBoolean("onboarded", v).apply()
+
     // ---- Listening ----
     var wakeEnabled: Boolean
         get() = sp.getBoolean("wake_enabled", false)

@@ -10,6 +10,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -46,6 +47,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -97,6 +100,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var speaker: Speaker
     private var tick by mutableIntStateOf(0)
     private var ready by mutableStateOf(false)
+
+    /** SETUP = first launch (everything on one page) · HOME = logo + Talk · SETTINGS = all the settings. */
+    private enum class Page { SETUP, HOME, SETTINGS }
+    private var page by mutableStateOf(Page.HOME)
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { tick++ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -104,14 +111,31 @@ class MainActivity : ComponentActivity() {
         prefs = KPrefs(this)
         speaker = Speaker.shared(this)
         speaker.whenReady { tick += 1 }
+        page = if (prefs.onboarded) Page.HOME else Page.SETUP
         enableEdgeToEdge()
         setContent {
             KTheme {
                 Crossfade(targetState = ready, label = "loader") { isReady ->
-                    if (isReady) HomeScreen() else BootScreen { ready = true }
+                    if (!isReady) {
+                        BootScreen { ready = true }
+                    } else {
+                        BackHandler(enabled = page == Page.SETTINGS) { page = Page.HOME }
+                        Crossfade(targetState = page, label = "page") { p ->
+                            when (p) {
+                                Page.HOME -> HomeMain()
+                                Page.SETUP, Page.SETTINGS -> FullPage(p)
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // The first-time setup page has been seen: from now on K opens on the Home screen.
+        if (ready && page == Page.SETUP) prefs.onboarded = true
     }
 
     override fun onResume() {
@@ -203,10 +227,82 @@ class MainActivity : ComponentActivity() {
         confirm = Capability.entries.filter { it.sensitive }.associateWith { prefs.mustConfirm(it) },
     )
 
-    // ---------------- Home ----------------
+    // ---------------- Home (logo in the centre, settings icon top right) ----------------
 
     @Composable
-    private fun HomeScreen() {
+    private fun HomeMain() {
+        val s = remember(tick) { readState() }
+        Box(Modifier.fillMaxSize().background(Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
+            IconButton(
+                onClick = { page = Page.SETTINGS },
+                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(48.dp),
+            ) { Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = White, modifier = Modifier.size(28.dp)) }
+
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 56.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
+                    JarvisOrb(OrbMode.IDLE, 0f, Modifier.fillMaxSize())
+                    Image(painterResource(R.drawable.k_logo), contentDescription = "K", modifier = Modifier.size(96.dp))
+                }
+                Text(
+                    "Say “Hey K”, Sir", color = White, fontSize = 30.sp, fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    if (s.wake) "K is listening for you" else "Turn on “Hey K” in settings to start",
+                    color = Muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                )
+                Spacer(Modifier.height(24.dp))
+                Button(
+                    onClick = { startActivity(Intent(this@MainActivity, AssistantActivity::class.java)) },
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = White),
+                ) { Text("Talk to K", fontWeight = FontWeight.Bold, fontSize = 17.sp) }
+                ProblemCards()
+            }
+        }
+    }
+
+    /** Listener problems and crash details, shown on Home and in Settings. */
+    @Composable
+    private fun ProblemCards() {
+        WakeWordService.lastError?.let {
+            Text("Listener problem: $it", color = Orange, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
+        }
+        KApp.lastCrash(this@MainActivity)?.let { crash ->
+            val clipboard = LocalClipboardManager.current
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = Panel1),
+                modifier = Modifier.fillMaxWidth().padding(top = 14.dp).border(1.dp, Orange, RoundedCornerShape(18.dp)),
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    Text("K stopped unexpectedly", color = Orange, fontWeight = FontWeight.Bold)
+                    Text(
+                        crash.lines().take(4).joinToString("\n"),
+                        color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp),
+                    )
+                    Text("Copy this and send it to Claude so it can be fixed.", color = White, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                        FilledTonalButton(onClick = {
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(crash))
+                            toast("Copied")
+                        }) { Text("Copy details") }
+                        TextButton(onClick = { KApp.clearCrash(this@MainActivity); tick++ }) { Text("Dismiss") }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------------- First-time setup page & Settings page ----------------
+
+    @Composable
+    private fun FullPage(p: Page) {
         val s = remember(tick) { readState() }
         val scope = rememberCoroutineScope()
         var downloading by remember { mutableStateOf(false) }
@@ -243,59 +339,43 @@ class MainActivity : ComponentActivity() {
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 20.dp, vertical = 16.dp)
         ) {
-            // ---- Hero ----
-            Box(Modifier.fillMaxWidth().aspectRatio(1.3f), contentAlignment = Alignment.Center) {
-                JarvisOrb(OrbMode.IDLE, 0f, Modifier.fillMaxSize())
-                Image(painterResource(R.drawable.k_logo), contentDescription = "K", modifier = Modifier.size(80.dp))
+            if (p == Page.SETTINGS) {
+                // ---- Top bar (no big logo in settings) ----
+                Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { page = Page.HOME }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = White)
+                    }
+                    Text("Settings", color = White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                }
+            } else {
+                // ---- Hero (first-time setup page) ----
+                Box(Modifier.fillMaxWidth().aspectRatio(1.3f), contentAlignment = Alignment.Center) {
+                    JarvisOrb(OrbMode.IDLE, 0f, Modifier.fillMaxSize())
+                    Image(painterResource(R.drawable.k_logo), contentDescription = "K", modifier = Modifier.size(80.dp))
+                }
+                Text(
+                    "Say “Hey K”, Sir", color = White, fontSize = 30.sp, fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    if (s.wake) "K is listening for you" else "Set up K below, then turn on “Hey K”",
+                    color = Muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                )
+                Spacer(Modifier.height(18.dp))
+                Button(
+                    onClick = { startActivity(Intent(this@MainActivity, AssistantActivity::class.java)) },
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = White),
+                ) { Text("Talk to K", fontWeight = FontWeight.Bold, fontSize = 17.sp) }
+                Spacer(Modifier.height(10.dp))
             }
-            Text(
-                "Say “Hey K”, Sir", color = White, fontSize = 30.sp, fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
-            )
-            Text(
-                if (s.wake) "K is listening for you" else "Turn on “Hey K” below to start",
-                color = Muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-            )
-            Spacer(Modifier.height(18.dp))
-            Button(
-                onClick = { startActivity(Intent(this@MainActivity, AssistantActivity::class.java)) },
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = White),
-            ) { Text("Talk to K", fontWeight = FontWeight.Bold, fontSize = 17.sp) }
-            Spacer(Modifier.height(10.dp))
             OutlinedButton(
                 onClick = { startActivity(Intent(this@MainActivity, WakeTestActivity::class.java)) },
                 modifier = Modifier.fillMaxWidth().height(50.dp),
                 shape = RoundedCornerShape(50),
             ) { Text("Test “Hey K”", color = White, fontWeight = FontWeight.SemiBold) }
-            WakeWordService.lastError?.let {
-                Text("Listener problem: $it", color = Orange, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-            }
-            KApp.lastCrash(this@MainActivity)?.let { crash ->
-                val clipboard = LocalClipboardManager.current
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = Panel1),
-                    modifier = Modifier.fillMaxWidth().padding(top = 14.dp).border(1.dp, Orange, RoundedCornerShape(18.dp)),
-                ) {
-                    Column(Modifier.padding(14.dp)) {
-                        Text("K stopped unexpectedly", color = Orange, fontWeight = FontWeight.Bold)
-                        Text(
-                            crash.lines().take(4).joinToString("\n"),
-                            color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp),
-                        )
-                        Text("Copy this and send it to Claude so it can be fixed.", color = White, fontSize = 13.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                            FilledTonalButton(onClick = {
-                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(crash))
-                                toast("Copied")
-                            }) { Text("Copy details") }
-                            TextButton(onClick = { KApp.clearCrash(this@MainActivity); tick++ }) { Text("Dismiss") }
-                        }
-                    }
-                }
-            }
+            ProblemCards()
 
             // ---- AI brain ----
             Section("AI brain") {
@@ -559,6 +639,20 @@ class MainActivity : ComponentActivity() {
                     "What's the weather like for drying coffee?",
                     "Bye K",
                 ).forEach { Text("•  $it", modifier = Modifier.padding(vertical = 5.dp)) }
+            }
+            if (p == Page.SETUP) {
+                Spacer(Modifier.height(24.dp))
+                Button(
+                    onClick = { prefs.onboarded = true; page = Page.HOME },
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = White),
+                ) { Text("Finish setup", fontWeight = FontWeight.Bold, fontSize = 17.sp) }
+                Text(
+                    "You can change all of this later from ⚙ Settings on the Home screen.",
+                    color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
             }
             Spacer(Modifier.height(32.dp))
         }
