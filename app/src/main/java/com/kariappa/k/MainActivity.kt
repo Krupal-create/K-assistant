@@ -41,6 +41,14 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.ui.draw.scale
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.animation.animateContentSize
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
@@ -325,38 +333,13 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun HomeMain() {
-        val s = remember(tick) { readState() }
-        Box(
+        // Home is blank for now. Problem messages still show here if something goes wrong.
+        Column(
             Modifier.fillMaxSize().background(Black)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                .padding(horizontal = 24.dp, vertical = 16.dp)
         ) {
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                    .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 100.dp).navigationBarsPadding(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
-                    JarvisOrb(OrbMode.IDLE, 0f, Modifier.fillMaxSize())
-                    Image(painterResource(R.drawable.k_logo), contentDescription = "K", modifier = Modifier.size(96.dp))
-                }
-                Text(
-                    "Say “Hey K”, Sir", color = White, fontSize = 30.sp, fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    if (s.wake) "K is listening for you" else "Turn on “Hey K” in Settings to start",
-                    color = Muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                )
-                Spacer(Modifier.height(24.dp))
-                Button(
-                    onClick = { startActivity(Intent(this@MainActivity, AssistantActivity::class.java)) },
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = White),
-                ) { Text("Talk to K", fontWeight = FontWeight.Bold, fontSize = 17.sp) }
-                ProblemCards()
-            }
+            ProblemCards()
         }
     }
 
@@ -396,14 +379,10 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun BottomMenu() {
-        val items = listOf(
-            Triple(Page.HOME, "Home", Icons.Filled.Home),
-            Triple(Page.SETTINGS, "Settings", Icons.Filled.Settings),
-        )
         Box(
             Modifier.fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 40.dp, vertical = 10.dp)
+                .padding(start = 28.dp, end = 28.dp, top = 22.dp, bottom = 10.dp)
         ) {
             Row(
                 Modifier.fillMaxWidth().height(62.dp)
@@ -412,23 +391,77 @@ class MainActivity : ComponentActivity() {
                     .border(1.dp, Panel2, RoundedCornerShape(31.dp)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                items.forEach { (target, label, icon) ->
-                    val selected = target == page
-                    val tint by animateColorAsState(if (selected) Orange else Muted, tween(300), label = "tint")
-                    val grow by animateFloatAsState(if (selected) 1.08f else 1f, spring(dampingRatio = 0.5f, stiffness = 400f), label = "grow")
-                    Column(
-                        Modifier.weight(1f).fillMaxHeight()
-                            .clickable(remember { MutableInteractionSource() }, indication = null) { page = target },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp).scale(grow))
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            label, color = tint, fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        )
+                MenuItem(Page.HOME, "Home", Icons.Filled.Home, Modifier.weight(1f))
+                Spacer(Modifier.weight(1f))   // room for the K button
+                MenuItem(Page.SETTINGS, "Settings", Icons.Filled.Settings, Modifier.weight(1f))
+            }
+            ActivateKButton(
+                Modifier.align(Alignment.Center).offset(y = (-14).dp)
+            ) { startActivity(Intent(this@MainActivity, AssistantActivity::class.java)) }
+        }
+    }
+
+    @Composable
+    private fun MenuItem(target: Page, label: String, icon: ImageVector, modifier: Modifier) {
+        val selected = target == page
+        val tint by animateColorAsState(if (selected) Orange else Muted, tween(300), label = "tint")
+        val grow by animateFloatAsState(if (selected) 1.08f else 1f, spring(dampingRatio = 0.5f, stiffness = 400f), label = "grow")
+        Column(
+            modifier.fillMaxHeight()
+                .clickable(remember { MutableInteractionSource() }, indication = null) { page = target },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp).scale(grow))
+            Spacer(Modifier.height(2.dp))
+            Text(label, color = tint, fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+        }
+    }
+
+    /** The orange "activate K" button in the middle of the menu (does what Talk to K did). */
+    @Composable
+    private fun ActivateKButton(modifier: Modifier, onClick: () -> Unit) {
+        val interaction = remember { MutableInteractionSource() }
+        val pressed by interaction.collectIsPressedAsState()
+        val press by animateFloatAsState(if (pressed) 0.88f else 1f, spring(dampingRatio = 0.45f, stiffness = 500f), label = "press")
+        val loop = rememberInfiniteTransition(label = "k")
+        val ring by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "ring")
+        val twinkle by loop.animateFloat(0.85f, 1.1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "twinkle")
+
+        Box(modifier.size(84.dp), contentAlignment = Alignment.Center) {
+            // Pulse rings going out
+            Canvas(Modifier.fillMaxSize()) {
+                val r = size.minDimension / 2f
+                for (k in 0 until 2) {
+                    val p = (ring + k * 0.5f) % 1f
+                    drawCircle(Orange.copy(alpha = (1f - p) * 0.45f), r * (0.62f + 0.38f * p), style = Stroke(2.dp.toPx()))
+                }
+            }
+            Box(
+                Modifier.size(64.dp).scale(press)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(Color(0xFFFF8A3D), Orange, Color(0xFFD83A00))))
+                    .border(2.dp, Black, CircleShape)
+                    .clickable(interaction, indication = null) { onClick() },
+                contentAlignment = Alignment.Center,
+            ) {
+                // AI spark: a big four-point star with a small one, slowly turning
+                Canvas(Modifier.size(34.dp)) {
+                    fun star(c: Offset, r: Float, a: Float) {
+                        val p = androidx.compose.ui.graphics.Path()
+                        for (i in 0 until 8) {
+                            val ang = Math.toRadians((a + i * 45.0)).toFloat()
+                            val rr = if (i % 2 == 0) r else r * 0.28f
+                            val x = c.x + kotlin.math.cos(ang) * rr
+                            val y = c.y + kotlin.math.sin(ang) * rr
+                            if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                        }
+                        p.close()
+                        drawPath(p, Color.White)
                     }
+                    val w = size.width
+                    star(Offset(w * 0.44f, w * 0.56f), w * 0.40f * twinkle, -90f)
+                    star(Offset(w * 0.80f, w * 0.20f), w * 0.17f * (2.05f - twinkle), -90f)
                 }
             }
         }
@@ -826,7 +859,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
             }
-            Spacer(Modifier.height(if (p == Page.SETTINGS) 100.dp else 32.dp))
+            Spacer(Modifier.height(if (p == Page.SETTINGS) 116.dp else 32.dp))
             if (p == Page.SETTINGS) Spacer(Modifier.navigationBarsPadding())
         }
 
