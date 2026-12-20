@@ -1011,17 +1011,18 @@ class MainActivity : ComponentActivity() {
     private fun StatusCard(s: UiState) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-                .background(Orange)
+                .background(Black)
+                .border(1.5.dp, Orange, RoundedCornerShape(24.dp))
                 .padding(16.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Image(painterResource(R.drawable.ic_k_small), null, modifier = Modifier.size(40.dp))
+                Image(painterResource(R.drawable.k_status_logo), null, modifier = Modifier.size(42.dp))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(if (s.wake) "K is listening" else "K is resting", color = White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    Text(if (s.wake) "Say “Hey K” anytime" else "Turn on Hey K below", color = White.copy(alpha = 0.9f), fontSize = 13.sp)
+                    Text(if (s.wake) "Say “Hey K” anytime" else "Turn on Hey K below", color = Muted, fontSize = 13.sp)
                 }
-                Box(Modifier.size(10.dp).clip(CircleShape).background(if (s.wake) White else White.copy(alpha = 0.4f)))
+                Box(Modifier.size(10.dp).clip(CircleShape).background(if (s.wake) Orange else Muted))
             }
             Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatChip("AI", if (s.key.isBlank()) "No key" else if (s.aiOk) "Ready" else "Check", s.aiOk, Modifier.weight(1f))
@@ -1032,7 +1033,7 @@ class MainActivity : ComponentActivity() {
                 onClick = { startActivity(Intent(this@MainActivity, WakeTestActivity::class.java)) },
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(46.dp),
                 shape = RoundedCornerShape(50),
-                border = androidx.compose.foundation.BorderStroke(1.dp, White),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Orange),
             ) {
                 Icon(Icons.Filled.PlayArrow, null, tint = White, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -1044,11 +1045,11 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun StatChip(label: String, value: String, good: Boolean, modifier: Modifier) {
         Column(
-            modifier.clip(RoundedCornerShape(14.dp)).background(White.copy(alpha = if (good) 0.25f else 0.14f)).padding(vertical = 8.dp),
+            modifier.clip(RoundedCornerShape(14.dp)).background(Panel1).padding(vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(value, color = White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text(label, color = White.copy(alpha = 0.85f), fontSize = 11.sp)
+            Text(value, color = if (good) Orange else White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = Muted, fontSize = 11.sp)
         }
     }
 
